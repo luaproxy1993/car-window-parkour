@@ -269,7 +269,28 @@
           "laneZ": -11.1
         }
       },
-      "modifications": "5 vehicle archetypes (7 meshes incl. 3 sedan paints) at 0.10 m voxels, drawn crisp after the shutter-blur pass because their relative speed vs the 28 m/s car is only ~5 m/s. Placed on two frontage lanes beyond the Jersey barrier (z=-9.4 overtaking, z=-11.1 cruising) where wheels are visible above the barrier top."
+      "modifications": "8 vehicle meshes (22 active instances on 132m deterministic cycle: 11 overtaking @ 34.5m/s z=-9.4, 11 cruising @ 22.0m/s z=-11.1) including interactive box trucks and coach buses (getNearbyTallVehicle). Depth-occluded cleanly behind Jersey barrier & W-beam via dual-depth composite in motionBlurPass.ts."
+    },
+    {
+      "id": "mv-landmarks-pack",
+      "path": "src/world/buildLandmarks.ts",
+      "role": "suburban-landmarks-variety",
+      "shippedInBuild": true,
+      "source": "procedural-microvoxel",
+      "author": "Grok Bot (Pure-Code Micro-Voxel Engine)",
+      "licence": "MIT",
+      "seed": 19930407,
+      "modifications": "5 new distinct high-detail micro-voxel landmarks: Pedestrian Overpass Footbridge, Roadside Gas Station (teal/orange canopy + totem), Tall Roadside Billboards (2 colorways), Hillside Water Tower & Red-White Radio Mast, and Distant Yellow Construction Crane."
+    },
+    {
+      "id": "thps-combo-system",
+      "path": "src/game/comboEngine.ts",
+      "role": "thps-combo-gameplay-and-vfx",
+      "shippedInBuild": true,
+      "source": "procedural-gameplay-code",
+      "author": "Grok Bot",
+      "licence": "MIT",
+      "modifications": "High-forgiveness THPS-style 4-button + 4-way combo engine (250ms input buffer, 1.4s grace window, 1.8s manual bridge, 250ms revert hop, magnetic grind snap onto wires/rails/rooftops/truck & bus roofs, Special meter 0-100%, 3D trick poses in buildStickman.ts, 3D sparks/rings/trails in buildTrickVfx.ts, multi-touch + keyboard ControlDeck.ts)."
     }
   ]
 }

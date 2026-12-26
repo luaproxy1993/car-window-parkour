@@ -30,9 +30,19 @@ export type VehicleKind =
   | "sedanSilver"
   | "sedanNavy"
   | "sedanRed"
+  | "sedanTeal"
   | "suv"
   | "van"
   | "coachBus";
+
+export interface TallVehicleHit {
+  readonly kind: "boxTruck" | "coachBus";
+  readonly worldX: number;
+  readonly roofY: number;
+  readonly z: number;
+  readonly halfLength: number;
+  readonly speedMps: number;
+}
 
 export interface TrafficAssetSummary {
   readonly kind: VehicleKind;
@@ -49,6 +59,7 @@ export interface TrafficSystem {
   readonly scene: THREE.Scene;
   readonly stats: Record<VehicleKind, TrafficAssetSummary>;
   update(t: number, carX: number): void;
+  getNearbyTallVehicle(worldX: number, maxDistX?: number): TallVehicleHit | null;
 }
 
 const VS = 0.1;
@@ -562,7 +573,7 @@ function makeCoachBus(): Built {
 }
 
 // ---------------------------------------------------------------------------
-// Traffic choreography
+// Traffic choreography (22 active micro-voxel vehicles on a tight 132m cycle)
 // ---------------------------------------------------------------------------
 interface TrafficEntry {
   kind: VehicleKind;
@@ -571,31 +582,47 @@ interface TrafficEntry {
   speedMps: number;
   laneZ: number;
   lengthM: number;
+  roofY?: number;
 }
 
 /**
  * Two frontage lanes beyond the Jersey barrier / W-beam / delineators:
- * - overtaking lane (faster than our 28 m/s car) nearer the barrier
- * - cruising lane (slower trucks, vans, coaches) farther out
- * The near asphalt between the camera and the barrier lies below the window sill,
- * and a vehicle there would be ~3 m from the lens (huge, wheels cropped).
+ * - overtaking lane (34.5 m/s, relative +6.5 m/s) nearer the barrier
+ * - cruising lane (22.0 m/s, relative -6.0 m/s) farther out with box trucks & coach buses
+ * Depth-composited in motionBlurPass so the near Jersey barrier cleanly occludes lower tires.
  */
 const LANE_OVERTAKE_Z = -9.4;
 const LANE_CRUISE_Z = -11.1;
 
 const SCHEDULE: readonly TrafficEntry[] = [
-  // Overtaking lane, 33.2 m/s (relative +5.2 m/s)
-  { kind: "sedanSilver", relAtZero: -0.3, speedMps: 33.2, laneZ: LANE_OVERTAKE_Z, lengthM: 4.6 },
-  { kind: "sedanNavy", relAtZero: -8.3, speedMps: 33.2, laneZ: LANE_OVERTAKE_Z, lengthM: 4.6 },
-  { kind: "sedanRed", relAtZero: -21.0, speedMps: 33.2, laneZ: LANE_OVERTAKE_Z, lengthM: 4.6 },
-  // Cruising lane, 23.0 m/s (relative -5.0 m/s)
-  { kind: "boxTruck", relAtZero: 4.0, speedMps: 23.0, laneZ: LANE_CRUISE_Z, lengthM: 7.4 },
-  { kind: "suv", relAtZero: 12.0, speedMps: 23.0, laneZ: LANE_CRUISE_Z, lengthM: 4.8 },
-  { kind: "van", relAtZero: 18.2, speedMps: 23.0, laneZ: LANE_CRUISE_Z, lengthM: 5.4 },
-  { kind: "coachBus", relAtZero: 27.5, speedMps: 23.0, laneZ: LANE_CRUISE_Z, lengthM: 11.2 }
+  // Overtaking lane — 11 vehicles @ 34.5 m/s (rel +6.5 m/s)
+  { kind: "sedanSilver", relAtZero: -60.0, speedMps: 34.5, laneZ: LANE_OVERTAKE_Z, lengthM: 4.6 },
+  { kind: "sedanRed",    relAtZero: -48.0, speedMps: 34.5, laneZ: LANE_OVERTAKE_Z, lengthM: 4.6 },
+  { kind: "suv",         relAtZero: -36.0, speedMps: 34.5, laneZ: LANE_OVERTAKE_Z, lengthM: 4.8 },
+  { kind: "sedanNavy",   relAtZero: -24.0, speedMps: 34.5, laneZ: LANE_OVERTAKE_Z, lengthM: 4.6 },
+  { kind: "sedanTeal",   relAtZero: -12.0, speedMps: 34.5, laneZ: LANE_OVERTAKE_Z, lengthM: 4.6 },
+  { kind: "sedanSilver", relAtZero:  -1.0, speedMps: 34.5, laneZ: LANE_OVERTAKE_Z, lengthM: 4.6 },
+  { kind: "van",         relAtZero:  11.0, speedMps: 34.5, laneZ: LANE_OVERTAKE_Z, lengthM: 5.4 },
+  { kind: "sedanRed",    relAtZero:  23.0, speedMps: 34.5, laneZ: LANE_OVERTAKE_Z, lengthM: 4.6 },
+  { kind: "sedanNavy",   relAtZero:  35.0, speedMps: 34.5, laneZ: LANE_OVERTAKE_Z, lengthM: 4.6 },
+  { kind: "suv",         relAtZero:  47.0, speedMps: 34.5, laneZ: LANE_OVERTAKE_Z, lengthM: 4.8 },
+  { kind: "sedanTeal",   relAtZero:  59.0, speedMps: 34.5, laneZ: LANE_OVERTAKE_Z, lengthM: 4.6 },
+
+  // Cruising lane — 11 vehicles @ 22.0 m/s (rel -6.0 m/s) with interactive tall roofs
+  { kind: "boxTruck",    relAtZero: -60.0, speedMps: 22.0, laneZ: LANE_CRUISE_Z, lengthM: 7.4,  roofY: 3.42 },
+  { kind: "suv",         relAtZero: -48.0, speedMps: 22.0, laneZ: LANE_CRUISE_Z, lengthM: 4.8 },
+  { kind: "van",         relAtZero: -36.0, speedMps: 22.0, laneZ: LANE_CRUISE_Z, lengthM: 5.4 },
+  { kind: "coachBus",    relAtZero: -21.0, speedMps: 22.0, laneZ: LANE_CRUISE_Z, lengthM: 11.2, roofY: 3.45 },
+  { kind: "sedanSilver", relAtZero:  -8.0, speedMps: 22.0, laneZ: LANE_CRUISE_Z, lengthM: 4.6 },
+  { kind: "boxTruck",    relAtZero:   3.5, speedMps: 22.0, laneZ: LANE_CRUISE_Z, lengthM: 7.4,  roofY: 3.42 },
+  { kind: "van",         relAtZero:  15.5, speedMps: 22.0, laneZ: LANE_CRUISE_Z, lengthM: 5.4 },
+  { kind: "coachBus",    relAtZero:  28.5, speedMps: 22.0, laneZ: LANE_CRUISE_Z, lengthM: 11.2, roofY: 3.45 },
+  { kind: "sedanTeal",   relAtZero:  41.5, speedMps: 22.0, laneZ: LANE_CRUISE_Z, lengthM: 4.6 },
+  { kind: "boxTruck",    relAtZero:  52.5, speedMps: 22.0, laneZ: LANE_CRUISE_Z, lengthM: 7.4,  roofY: 3.42 },
+  { kind: "suv",         relAtZero:  62.5, speedMps: 22.0, laneZ: LANE_CRUISE_Z, lengthM: 4.8 }
 ];
 
-const WRAP_SPAN = 240;
+const WRAP_SPAN = 132;
 
 export function buildTraffic(): TrafficSystem {
   const scene = new THREE.Scene();
@@ -616,6 +643,7 @@ export function buildTraffic(): TrafficSystem {
     sedanSilver: makeSedan(0xbcc2c9, SECTION_SEED + 821),
     sedanNavy: makeSedan(0x223a66, SECTION_SEED + 822),
     sedanRed: makeSedan(0xa8342c, SECTION_SEED + 823),
+    sedanTeal: makeSedan(0x247a7c, SECTION_SEED + 824),
     suv: makeSuv(),
     van: makeVan(),
     coachBus: makeCoachBus()
@@ -636,16 +664,14 @@ export function buildTraffic(): TrafficSystem {
   const shadowMat = new THREE.MeshBasicMaterial({
     color: 0x05070a,
     transparent: true,
-    opacity: 0.38,
+    opacity: 0.36,
     depthWrite: false
   });
 
   for (const [kind, list] of byKind) {
-    const util = kind === "boxTruck" || kind === "van" || kind === "coachBus";
-    const mesh = new THREE.InstancedMesh(built[kind].geometry, util ? utilMat : paintMat, list.length);
+    const mat = kind === "boxTruck" || kind === "van" ? utilMat : paintMat;
+    const mesh = new THREE.InstancedMesh(built[kind].geometry, mat, list.length);
     mesh.frustumCulled = false;
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
     scene.add(mesh);
     meshes.set(kind, mesh);
 
@@ -660,9 +686,19 @@ export function buildTraffic(): TrafficSystem {
   }
 
   const dummy = new THREE.Object3D();
+  let lastT = 0;
+  let lastCarX = 0;
+
+  const computeRelX = (e: TrafficEntry, t: number, carX: number): number => {
+    let rel = e.relAtZero + e.speedMps * t - carX;
+    rel = ((((rel + WRAP_SPAN / 2) % WRAP_SPAN) + WRAP_SPAN) % WRAP_SPAN) - WRAP_SPAN / 2;
+    return rel;
+  };
 
   const update = (t: number, carX: number) => {
-    // Keep sun direction identical to buildSky
+    lastT = t;
+    lastCarX = carX;
+
     const sunDir = new THREE.Vector3(0.58, 0.54, 0.61).normalize();
     sun.position.set(carX + sunDir.x * 68, sunDir.y * 68, -16 + sunDir.z * 68);
     sun.target.position.set(carX, 2.5, -20);
@@ -672,8 +708,7 @@ export function buildTraffic(): TrafficSystem {
       const mesh = meshes.get(kind)!;
       const sm = shadows.get(kind)!;
       list.forEach((e, i) => {
-        let rel = e.relAtZero + e.speedMps * t - carX;
-        rel = ((((rel + WRAP_SPAN / 2) % WRAP_SPAN) + WRAP_SPAN) % WRAP_SPAN) - WRAP_SPAN / 2;
+        const rel = computeRelX(e, t, carX);
         const wx = carX + rel;
         dummy.position.set(wx, ROAD_DATUM_Y, e.laneZ);
         dummy.rotation.set(0, 0, 0);
@@ -688,6 +723,29 @@ export function buildTraffic(): TrafficSystem {
       mesh.instanceMatrix.needsUpdate = true;
       sm.instanceMatrix.needsUpdate = true;
     }
+  };
+
+  const getNearbyTallVehicle = (worldX: number, maxDistX = 5.6): TallVehicleHit | null => {
+    let best: TallVehicleHit | null = null;
+    let bestDist = Infinity;
+    for (const e of SCHEDULE) {
+      if (e.kind !== "boxTruck" && e.kind !== "coachBus") continue;
+      const wx = lastCarX + computeRelX(e, lastT, lastCarX);
+      const halfLen = e.lengthM * 0.5;
+      const dist = Math.max(0, Math.abs(wx - worldX) - halfLen * 0.65);
+      if (dist <= maxDistX && dist < bestDist) {
+        bestDist = dist;
+        best = {
+          kind: e.kind,
+          worldX: wx,
+          roofY: e.roofY ?? 3.42,
+          z: e.laneZ,
+          halfLength: halfLen,
+          speedMps: e.speedMps
+        };
+      }
+    }
+    return best;
   };
 
   update(0, 0);
@@ -709,5 +767,6 @@ export function buildTraffic(): TrafficSystem {
   });
 
   void TRACKS;
-  return { scene, stats, update };
+  void CAR_SPEED_MPS;
+  return { scene, stats, update, getNearbyTallVehicle };
 }

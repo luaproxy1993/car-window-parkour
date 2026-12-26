@@ -3,23 +3,31 @@ import {
   CAMERA,
   CAR_SPEED_MPS,
   SECTION_ID,
-  sampleAutopilotPose,
-  type AutopilotPose
+  sampleAutopilotPose
 } from "../layout/suburbanLayout";
 import { buildSky } from "../world/buildSky";
 import { buildHighway, type HighwayAssetSummary } from "../world/buildHighway";
 import { buildPowerlines, type PowerlineAssetSummary } from "../world/buildPowerlines";
 import { buildSuburbs, type SuburbAssetSummary } from "../world/buildSuburbs";
+import { buildLandmarks, type LandmarkAssetSummary } from "../world/buildLandmarks";
 import { buildFoliage, type FoliageAssetSummary } from "../world/buildFoliage";
 import { buildTraffic, type TrafficAssetSummary, type VehicleKind } from "../world/buildTraffic";
 import { buildCarInterior } from "../world/buildCarInterior";
 import { buildStickman } from "../world/buildStickman";
+import { buildTrickVfx } from "../world/buildTrickVfx";
 import { createDepthMotionBlurPass } from "../render/motionBlurPass";
+import {
+  createComboEngine,
+  type ComboHudSnapshot,
+  type StickmanPose
+} from "./comboEngine";
+import { mountControlDeck } from "../ui/ControlDeck";
 
 export interface VoxelSceneMetrics {
   readonly highway: HighwayAssetSummary;
   readonly powerlines: PowerlineAssetSummary;
   readonly suburbs: SuburbAssetSummary;
+  readonly landmarks: LandmarkAssetSummary;
   readonly foliage: FoliageAssetSummary;
   readonly traffic: Record<VehicleKind, TrafficAssetSummary>;
   readonly drawCalls: number;
@@ -34,7 +42,8 @@ export interface GameDebugState {
   autopilot: boolean;
   backend: string;
   voxelMetrics: VoxelSceneMetrics;
-  pose: AutopilotPose;
+  pose: StickmanPose;
+  combo: ComboHudSnapshot;
 }
 
 export interface GameHandle {
@@ -58,7 +67,8 @@ declare global {
 export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<GameHandle> {
   const params = new URLSearchParams(window.location.search);
   const captureMode = params.get("capture") === "1";
-  let autopilot = params.get("autopilot") !== "0";
+  // Playable by default when opened normally; ?autopilot=1 stays 100% deterministic for ./dev gate & capture
+  let autopilot = params.get("autopilot") === "1";
 
   const stageEl = canvas.parentElement!;
   const initialW = Math.max(1, stageEl.clientWidth || 540);
@@ -87,7 +97,7 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
   // World scene (pure-code micro-voxel geometry + Teardown sunlight + depth-aware motion blur)
   const worldScene = new THREE.Scene();
 
-  // Crisp overlay scene (stickman + car interior window frame, rendered sharp on top)
+  // Crisp overlay scene (stickman + 3D trick VFX + car interior window frame, rendered sharp on top)
   const overlayScene = new THREE.Scene();
   const overlayHemi = new THREE.HemisphereLight(0x8ec5ff, 0x7c7a70, 1.15);
   overlayScene.add(overlayHemi);
@@ -107,12 +117,25 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
   const highway = buildHighway(worldScene);
   const powerlines = buildPowerlines(worldScene);
   const suburbs = buildSuburbs(worldScene);
+  const landmarks = buildLandmarks(worldScene);
   const foliage = buildFoliage(worldScene);
   const traffic = buildTraffic();
   const stickman = buildStickman(overlayScene);
+  const trickVfx = buildTrickVfx(overlayScene);
   const carInterior = buildCarInterior(overlayScene, camera);
 
-  // Depth-aware horizontal motion blur post-process
+  // THPS Combo Engine + Tactile Control Deck
+  const comboEngine = createComboEngine();
+  const controlDeck = mountControlDeck({
+    engine: comboEngine,
+    isAutopilot: () => autopilot,
+    setAutopilot: (enabled: boolean) => {
+      autopilot = enabled;
+      controlDeck.updateHud(comboEngine.getHud(), autopilot);
+    }
+  });
+
+  // Depth-aware horizontal motion blur + depth-occluded crisp traffic composite
   const motionBlur = createDepthMotionBlurPass(
     Math.floor(initialW * renderer.getPixelRatio()),
     Math.floor(initialH * renderer.getPixelRatio())
@@ -125,7 +148,7 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
   if (hudSpeed) hudSpeed.textContent = `${Math.round(CAR_SPEED_MPS * 3.6)} km/h`;
 
   let simTime = 0;
-  let currentPose = sampleAutopilotPose(0);
+  let currentPose: StickmanPose = comboEngine.fromAutopilot(sampleAutopilotPose(0), null);
   let lastDrawCalls = 0;
   let lastTriangles = 0;
 
@@ -133,13 +156,14 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
     highway: highway.stats,
     powerlines: powerlines.stats,
     suburbs: suburbs.stats,
+    landmarks: landmarks.stats,
     foliage: foliage.stats,
     traffic: traffic.stats,
     drawCalls: lastDrawCalls,
     trianglesRendered: lastTriangles
   });
 
-  const updateAndRender = (t: number): GameDebugState => {
+  const updateAndRender = (t: number, dt = 1 / 60, doRender = true): GameDebugState => {
     simTime = Math.max(0, t);
     const carX = simTime * CAR_SPEED_MPS;
 
@@ -147,6 +171,29 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
     const bobY =
       Math.sin(simTime * Math.PI * 2 * CAMERA.suspensionFreqHz) * CAMERA.suspensionAmpY +
       Math.sin(simTime * Math.PI * 2 * 6.3) * (CAMERA.suspensionAmpY * 0.35);
+
+    // Update scrolling 3D micro-voxel world chunks & dense traffic
+    sky.update(carX);
+    highway.update(carX);
+    powerlines.update(carX);
+    suburbs.update(carX);
+    landmarks.update(carX);
+    foliage.update(carX);
+    traffic.update(simTime, carX);
+
+    const nearbyVehicle = traffic.getNearbyTallVehicle(carX);
+
+    // Update stickman pose (PLAY combo engine or deterministic autopilot)
+    currentPose = autopilot
+      ? comboEngine.fromAutopilot(sampleAutopilotPose(simTime), nearbyVehicle)
+      : comboEngine.step(dt, simTime, carX, nearbyVehicle);
+
+    // Apply subtle FOV kick on Special trigger
+    const targetFov = CAMERA.fov + comboEngine.getFovKick();
+    if (Math.abs(camera.fov - targetFov) > 0.01) {
+      camera.fov = targetFov;
+      camera.updateProjectionMatrix();
+    }
 
     camera.position.set(carX + CAMERA.pos[0], CAMERA.pos[1] + bobY, CAMERA.pos[2]);
     camera.lookAt(carX + CAMERA.lookAt[0], CAMERA.lookAt[1] + bobY * 0.5, CAMERA.lookAt[2]);
@@ -156,32 +203,27 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
     carInterior.position.copy(camera.position);
     carInterior.quaternion.copy(camera.quaternion);
 
-    // Update scrolling 3D micro-voxel world chunks
-    sky.update(carX);
-    highway.update(carX);
-    powerlines.update(carX);
-    suburbs.update(carX);
-    foliage.update(carX);
-    traffic.update(simTime, carX);
-
-    // Update stickman pose
-    currentPose = sampleAutopilotPose(autopilot ? simTime : 0);
     stickman.update(simTime, currentPose);
+    trickVfx.update(dt, simTime, currentPose);
 
     // Keep overlay sun tracking carX
     overlaySun.position.set(carX + 20, 24, 18);
     overlaySun.target.position.set(carX, 2, -12);
     overlaySun.target.updateMatrixWorld();
 
-    // Update minimal telemetry pill
-    if (hudTrack) hudTrack.textContent = currentPose.track.toUpperCase();
+    // Update HUD & THPS Arcade Console Deck
+    const hud = comboEngine.getHud();
+    if (hudTrack) hudTrack.textContent = autopilot ? currentPose.track.toUpperCase() : hud.trackLabel;
     if (hudTime) hudTime.textContent = `${simTime.toFixed(2)}s`;
+    controlDeck.updateHud(hud, autopilot);
 
-    // Render with depth-aware horizontal motion blur
-    renderer.info.reset();
-    motionBlur.render(renderer, worldScene, overlayScene, camera, 0.115, traffic.scene);
-    lastDrawCalls = renderer.info.render.calls;
-    lastTriangles = renderer.info.render.triangles;
+    if (doRender) {
+      // Render with depth-aware horizontal motion blur + depth-occluded crisp traffic
+      renderer.info.reset();
+      motionBlur.render(renderer, worldScene, overlayScene, camera, 0.115, traffic.scene);
+      lastDrawCalls = renderer.info.render.calls;
+      lastTriangles = renderer.info.render.triangles;
+    }
 
     return {
       section: SECTION_ID,
@@ -191,7 +233,8 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
       autopilot,
       backend,
       voxelMetrics: getMetrics(),
-      pose: currentPose
+      pose: currentPose,
+      combo: hud
     };
   };
 
@@ -204,18 +247,19 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
     renderer.setSize(w, h, false);
     const pr = renderer.getPixelRatio();
     motionBlur.resize(Math.floor(w * pr), Math.floor(h * pr));
-    updateAndRender(simTime);
+    updateAndRender(simTime, 1 / 60);
   };
   window.addEventListener("resize", onResize);
 
   const handle: GameHandle = {
     advanceTo(t: number) {
-      return updateAndRender(t);
+      return updateAndRender(t, 1 / 60);
     },
     step(n = 1, dt = 1 / 60) {
-      let state = updateAndRender(simTime);
-      for (let i = 0; i < n; i++) {
-        state = updateAndRender(simTime + dt);
+      const steps = Math.max(1, Math.floor(n));
+      let state = updateAndRender(simTime + dt, dt, steps === 1);
+      for (let i = 1; i < steps; i++) {
+        state = updateAndRender(simTime + dt, dt, i === steps - 1);
       }
       return state;
     },
@@ -228,18 +272,16 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
         autopilot,
         backend,
         voxelMetrics: getMetrics(),
-        pose: currentPose
+        pose: currentPose,
+        combo: comboEngine.getHud()
       };
     },
     setAutopilot(enabled: boolean) {
       autopilot = enabled;
+      controlDeck.updateHud(comboEngine.getHud(), autopilot);
     }
   };
 
-  // Initial render at t=0
-  updateAndRender(0);
-
-  // Expose deterministic handle
   window.__game = handle;
   window.G = {
     step: (n = 1, dt = 1 / 60) => handle.step(n, dt),
@@ -247,13 +289,16 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
     state: () => handle.getState()
   };
 
-  // Live RAF loop only when NOT in deterministic capture mode
+  // Initial render at t = 0
+  updateAndRender(0, 1 / 60);
+
+  // Live animation loop when not in deterministic capture mode
   if (!captureMode) {
-    let lastNow = performance.now();
+    let lastPerf = performance.now();
     const tick = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0, (now - lastNow) / 1000));
-      lastNow = now;
-      updateAndRender(simTime + dt);
+      const dt = Math.min((now - lastPerf) / 1000, 0.05);
+      lastPerf = now;
+      updateAndRender(simTime + dt, dt);
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);

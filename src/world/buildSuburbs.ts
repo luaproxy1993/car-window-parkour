@@ -16,6 +16,8 @@ export interface SuburbAssetSummary {
   readonly midRiseApartment: VoxelMeshStats & { instances: number };
   readonly cornerShop: VoxelMeshStats & { instances: number };
   readonly suburbanShed: VoxelMeshStats & { instances: number };
+  readonly mintVilla: VoxelMeshStats & { instances: number };
+  readonly brickTownhouse: VoxelMeshStats & { instances: number };
 }
 
 export interface SuburbsSystem {
@@ -30,14 +32,14 @@ export interface SuburbsSystem {
  * recessed multi-pane windows with sills/curtains, porch awning, chimney,
  * exterior AC unit with fan grille, and low garden fence.
  */
-function makeGabledHouseGeometry(variant: "terracotta" | "slate") {
-  const rng = createSeededRng(SECTION_SEED + (variant === "terracotta" ? 401 : 402));
+function makeGabledHouseGeometry(variant: "terracotta" | "slate" | "mint") {
+  const rng = createSeededRng(SECTION_SEED + (variant === "terracotta" ? 401 : variant === "slate" ? 402 : 407));
   // 64 x 42 x 52 voxels @ 0.16m -> 10.24m x 6.72m x 8.32m (roof peak ~5.4m, eave ~3.8m)
   const g = new VoxelGrid(64, 42, 52);
 
-  const wallCol = variant === "terracotta" ? 0xebe0cc : 0xe4e5e0;
+  const wallCol = variant === "terracotta" ? 0xebe0cc : variant === "mint" ? 0xf5efe2 : 0xe4e5e0;
   const plinthCol = 0x8e8980;
-  const tileCol = variant === "terracotta" ? 0xc86442 : 0x4d6884;
+  const tileCol = variant === "terracotta" ? 0xc86442 : variant === "mint" ? 0x3f9678 : 0x4d6884;
   const ridgeCol = variant === "terracotta" ? 0x9c452b : 0x354b62;
   const trimCol = variant === "terracotta" ? 0x5c4636 : 0x3a4048;
   const gutterCol = 0x626970;
@@ -604,6 +606,67 @@ interface BuildingPlacement {
   scale: number;
 }
 
+
+/**
+ * Archetype 6: Warm Brick Townhouse (voxelSize = 0.16m)
+ * Terracotta-red brick facade, crisp white window frames, slate mansard roof,
+ * and wrought-iron balconies for richer suburban variety.
+ */
+function makeBrickTownhouseGeometry() {
+  const rng = createSeededRng(SECTION_SEED + 408);
+  const g = new VoxelGrid(56, 50, 44);
+  const brick = 0xa9533d;
+  const trim = 0xeee9df;
+  const roof = 0x3d4854;
+  const x0 = 5;
+  const x1 = 51;
+  const z0 = 6;
+  const z1 = 36;
+  const roofY = 39;
+
+  g.fillHollowBox(x0, 0, z0, x1, 4, z1, 2, 0x857f78, rng, 0.03);
+  g.fillHollowBox(x0, 4, z0, x1, roofY, z1, 2, brick, rng, 0.045);
+  // Crisp horizontal limestone stringcourses
+  g.fillBox(x0 - 1, 18, z0 - 1, x1 + 1, 19, z1 + 1, trim);
+  g.fillBox(x0 - 1, roofY - 1, z0 - 1, x1 + 1, roofY + 1, z1 + 1, trim);
+  // Sloped dark slate mansard cap
+  for (let dy = 0; dy < 7; dy++) {
+    const inset = Math.floor(dy * 0.6);
+    g.fillBox(x0 + inset, roofY + dy, z0 + inset, x1 - inset, roofY + dy + 1, z1 - inset, roof, rng, 0.025);
+  }
+  // Chimney stack
+  g.fillBox(11, roofY + 3, 14, 16, roofY + 11, 19, shadeColor(brick, 0.88), rng, 0.03);
+  g.fillBox(10, roofY + 10, 13, 17, roofY + 11, 20, trim);
+
+  // Two rows of tall townhouse windows with white sills + iron balconies
+  for (const wy of [8, 23]) {
+    for (const wx of [10, 24, 38]) {
+      g.carveRecess({
+        x0: wx,
+        y0: wy,
+        z0: z1 - 2,
+        x1: wx + 8,
+        y1: wy + 9,
+        z1,
+        face: "+z",
+        glassColor: 0x334b60,
+        frameColor: trim,
+        sillColor: trim,
+        mullion: true
+      });
+      if (wy === 23) {
+        g.fillBox(wx - 1, wy - 1, z1, wx + 9, wy, z1 + 3, 0x262a30);
+        g.fillBox(wx - 1, wy + 2, z1 + 2, wx + 9, wy + 3, z1 + 3, 0x262a30);
+        for (let bx = wx; bx <= wx + 8; bx += 2) {
+          g.fillBox(bx, wy, z1 + 2, bx + 1, wy + 3, z1 + 3, 0x262a30);
+        }
+      }
+    }
+  }
+  g.scatterWeathering(rng, { jitter: 0.022, grimeHeight: 5, grimeStrength: 0.13, topHighlight: 0.03 });
+  return buildGreedyVoxelMesh(g, { voxelSize: 0.16, origin: [28, 0, 22] });
+}
+
 export function buildSuburbs(scene: THREE.Scene): SuburbsSystem {
   const group = new THREE.Group();
   group.name = "MicroVoxelSuburbs";
@@ -660,6 +723,8 @@ export function buildSuburbs(scene: THREE.Scene): SuburbsSystem {
   const aptData = makeMidRiseApartmentGeometry();
   const shopData = makeCornerShopGeometry();
   const shedData = makeSuburbanShedGeometry();
+  const mintData = makeGabledHouseGeometry("mint");
+  const brickData = makeBrickTownhouseGeometry();
 
   const voxelMat = createVoxelMaterial({ roughness: 0.85, metalness: 0.04 });
   const rng = createSeededRng(SECTION_SEED + 499);
@@ -671,18 +736,22 @@ export function buildSuburbs(scene: THREE.Scene): SuburbsSystem {
     modern: [] as BuildingPlacement[],
     apt: [] as BuildingPlacement[],
     shop: [] as BuildingPlacement[],
-    shed: [] as BuildingPlacement[]
+    shed: [] as BuildingPlacement[],
+    mint: [] as BuildingPlacement[],
+    brick: [] as BuildingPlacement[]
   };
 
   // Row 1 (Hero Track 3 Rooftops at z = -28.0m): tightly packed, zero empty grass gaps!
   const heroPool: (keyof typeof placements)[] = [
     "terra",
-    "slate",
+    "brick",
     "modern",
+    "mint",
     "shop",
-    "terra",
-    "shed",
     "slate",
+    "brick",
+    "shed",
+    "mint",
     "modern"
   ];
   let heroIdx = 0;
@@ -701,12 +770,12 @@ export function buildSuburbs(scene: THREE.Scene): SuburbsSystem {
   // Row 2 (Mid-ground suburban tier at z = -43m .. -51m): includes Mid-Rise Apartments for skyline depth!
   const midPool: (keyof typeof placements)[] = [
     "apt",
+    "brick",
     "modern",
-    "terra",
+    "mint",
     "apt",
     "slate",
     "shop",
-    "shed",
     "terra"
   ];
   let midIdx = 0;
@@ -723,7 +792,7 @@ export function buildSuburbs(scene: THREE.Scene): SuburbsSystem {
   }
 
   // Row 3 (Far suburban valley tier at z = -64m .. -80m)
-  const farPool: (keyof typeof placements)[] = ["apt", "terra", "slate", "modern", "apt", "shed"];
+  const farPool: (keyof typeof placements)[] = ["apt", "brick", "mint", "slate", "modern", "apt", "terra", "shed"];
   let farIdx = 0;
   for (let x = 6.0; x < TILE_SPAN - 6.0; x += 15.5) {
     const key = farPool[farIdx % farPool.length];
@@ -752,7 +821,9 @@ export function buildSuburbs(scene: THREE.Scene): SuburbsSystem {
     createTiled(modernData.geometry, placements.modern),
     createTiled(aptData.geometry, placements.apt),
     createTiled(shopData.geometry, placements.shop),
-    createTiled(shedData.geometry, placements.shed)
+    createTiled(shedData.geometry, placements.shed),
+    createTiled(mintData.geometry, placements.mint),
+    createTiled(brickData.geometry, placements.brick)
   ];
 
   const dummy = new THREE.Object3D();
@@ -796,7 +867,9 @@ export function buildSuburbs(scene: THREE.Scene): SuburbsSystem {
       modernTwoStory: { ...modernData.stats, instances: placements.modern.length * 2 },
       midRiseApartment: { ...aptData.stats, instances: placements.apt.length * 2 },
       cornerShop: { ...shopData.stats, instances: placements.shop.length * 2 },
-      suburbanShed: { ...shedData.stats, instances: placements.shed.length * 2 }
+      suburbanShed: { ...shedData.stats, instances: placements.shed.length * 2 },
+      mintVilla: { ...mintData.stats, instances: placements.mint.length * 2 },
+      brickTownhouse: { ...brickData.stats, instances: placements.brick.length * 2 }
     },
     update
   };
