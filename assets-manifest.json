@@ -1,0 +1,101 @@
+{
+  "project": "car-window-parkour",
+  "section": "01-suburban-drive",
+  "updatedAt": "2026-12-27",
+  "falStatus": {
+    "status": "billing_block",
+    "account": "Bridges Chroma (github|28xm9depl8m8nba2dfcdjap9)",
+    "recommendedEndpoint": "bytedance/seed3d/v3",
+    "unitRate": "$0.012 per 1000 tokens (Seed3D 3.0 Image to 3D)",
+    "totalSpentUsd": 0,
+    "reason": "Today's free upload limit reached & connected Fal account is out of credits (403 balance_exhausted).",
+    "billingUrl": "https://fal.ai/connect/credits?utm_medium=fal_mcp&utm_campaign=balance_exhausted&utm_content=cursor",
+    "readyStills": [
+      {
+        "id": "house_pitched_blue",
+        "path": "assets/stills/house_pitched_blue.jpg",
+        "targetGlb": "public/models/house_pitched_blue.glb"
+      },
+      {
+        "id": "house_terracotta_gable",
+        "path": "assets/stills/house_terracotta_gable.jpg",
+        "targetGlb": "public/models/house_terracotta_gable.glb"
+      },
+      {
+        "id": "house_modern_apt",
+        "path": "assets/stills/house_modern_apt.jpg",
+        "targetGlb": "public/models/house_modern_apt.glb"
+      },
+      {
+        "id": "utility_pole",
+        "path": "assets/stills/utility_pole.jpg",
+        "targetGlb": "public/models/utility_pole.glb"
+      },
+      {
+        "id": "suburban_tree",
+        "path": "assets/stills/suburban_tree.jpg",
+        "targetGlb": "public/models/suburban_tree.glb"
+      }
+    ]
+  },
+  "polyHavenAssets": {
+    "models": [
+      {
+        "id": "tree_small_02",
+        "path": "public/models/tree_small_02.glb",
+        "url": "https://polyhaven.com/a/tree_small_02",
+        "licence": "CC0-1.0"
+      },
+      {
+        "id": "jacaranda_tree",
+        "path": "public/models/jacaranda_tree.glb",
+        "url": "https://polyhaven.com/a/jacaranda_tree",
+        "licence": "CC0-1.0"
+      }
+    ],
+    "textures": [
+      {
+        "id": "asphalt_01",
+        "prefix": "public/textures/asphalt_*_1k.jpg",
+        "url": "https://polyhaven.com/a/asphalt_01",
+        "licence": "CC0-1.0"
+      },
+      {
+        "id": "concrete_floor_worn_001",
+        "prefix": "public/textures/concrete_*_1k.jpg",
+        "url": "https://polyhaven.com/a/concrete_floor_worn_001",
+        "licence": "CC0-1.0"
+      },
+      {
+        "id": "sparse_grass",
+        "prefix": "public/textures/grass_*_1k.jpg",
+        "url": "https://polyhaven.com/a/sparse_grass",
+        "licence": "CC0-1.0"
+      },
+      {
+        "id": "roof_09",
+        "prefix": "public/textures/roof_terra_*_1k.jpg",
+        "url": "https://polyhaven.com/a/roof_09",
+        "licence": "CC0-1.0"
+      },
+      {
+        "id": "roof_slates_03",
+        "prefix": "public/textures/roof_slate_*_1k.jpg",
+        "url": "https://polyhaven.com/a/roof_slates_03",
+        "licence": "CC0-1.0"
+      },
+      {
+        "id": "beige_wall_001",
+        "prefix": "public/textures/wall_stucco_*_1k.jpg",
+        "url": "https://polyhaven.com/a/beige_wall_001",
+        "licence": "CC0-1.0"
+      }
+    ],
+    "hdri": {
+      "id": "autumn_field_puresky",
+      "path": "public/textures/autumn_field_puresky_1k.hdr",
+      "url": "https://polyhaven.com/a/autumn_field_puresky",
+      "licence": "CC0-1.0"
+    }
+  }
+}

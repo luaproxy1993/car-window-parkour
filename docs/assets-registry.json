@@ -1,0 +1,275 @@
+{
+  "section": "01-suburban-drive",
+  "updated": "2026-12-27",
+  "architecture": "pure-code-high-density-micro-voxel",
+  "seed": 19930407,
+  "assets": [
+    {
+      "id": "ref-photo-3",
+      "path": "/workspace/car-window-refs/02_powerlines_rooftops_foreground_blur.jpg",
+      "role": "visual-reference-anchor",
+      "shippedInBuild": false,
+      "source": "User-provided real-world car-window reference photo (Photo 3)",
+      "author": "Bridges Chroma",
+      "licence": "Proprietary-Reference-Only",
+      "modifications": "Reference only; never bundled into player build"
+    },
+    {
+      "id": "mv-voxel-grid",
+      "path": "src/voxels/VoxelGrid.ts",
+      "role": "micro-voxel-sculpting-engine",
+      "shippedInBuild": true,
+      "source": "procedural-microvoxel",
+      "author": "Grok Bot (Pure-Code Micro-Voxel Engine)",
+      "licence": "MIT",
+      "seed": 19930407,
+      "modifications": "Typed-array 3D voxel grid with fillBox, fillHollowBox, fillLine, fillEllipsoid, fillPitchedRoof, carveRecess, and scatterWeathering"
+    },
+    {
+      "id": "mv-greedy-mesher",
+      "path": "src/voxels/greedyMesher.ts",
+      "role": "greedy-mesher-vertex-ao-engine",
+      "shippedInBuild": true,
+      "source": "procedural-microvoxel",
+      "author": "Grok Bot (Pure-Code Micro-Voxel Engine)",
+      "licence": "MIT",
+      "seed": 19930407,
+      "modifications": "Greedy Meshing with exact 4-corner per-vertex voxel AO, anisotropy-free quad diagonal flip, and sRGB->Linear vertex colors"
+    },
+    {
+      "id": "mv-highway-foreground",
+      "path": "src/world/buildHighway.ts",
+      "role": "highway-barrier-guardrail-gantry",
+      "shippedInBuild": true,
+      "source": "procedural-microvoxel",
+      "author": "Grok Bot (Pure-Code Micro-Voxel Engine)",
+      "licence": "MIT",
+      "seed": 19930407,
+      "archetypes": {
+        "jerseyBarrier": {
+          "voxels": 4566,
+          "quads": 3180,
+          "triangles": 6360,
+          "vertices": 12720,
+          "voxelSize": 0.1,
+          "instances": 54
+        },
+        "wBeamGuardrail": {
+          "voxels": 480,
+          "quads": 1089,
+          "triangles": 2178,
+          "vertices": 4356,
+          "voxelSize": 0.1,
+          "instances": 54
+        },
+        "delineatorPost": {
+          "voxels": 68,
+          "quads": 94,
+          "triangles": 188,
+          "vertices": 376,
+          "voxelSize": 0.08,
+          "instances": 38
+        },
+        "highwayGantry": {
+          "voxels": 2642,
+          "quads": 1616,
+          "triangles": 3232,
+          "vertices": 6464,
+          "voxelSize": 0.16,
+          "instances": 7
+        }
+      },
+      "modifications": "Weathered concrete Jersey barriers (0.10m, 54 instances), W-beam steel guardrails (0.10m, 54 instances), delineator posts (0.08m, 38 instances), overhead green directional highway gantry signs (0.16m, 7 instances)"
+    },
+    {
+      "id": "mv-power-infrastructure",
+      "path": "src/world/buildPowerlines.ts",
+      "role": "steel-lattice-towers-and-utility-poles",
+      "shippedInBuild": true,
+      "source": "procedural-microvoxel",
+      "author": "Grok Bot (Pure-Code Micro-Voxel Engine)",
+      "licence": "MIT",
+      "seed": 19930407,
+      "archetypes": {
+        "utilityPole": {
+          "voxels": 795,
+          "quads": 1264,
+          "triangles": 2528,
+          "vertices": 5056,
+          "voxelSize": 0.12,
+          "instances": 16
+        },
+        "latticeTower": {
+          "voxels": 2333,
+          "quads": 6899,
+          "triangles": 13798,
+          "vertices": 27596,
+          "voxelSize": 0.16,
+          "instances": 10
+        }
+      },
+      "modifications": "Galvanized steel lattice transmission towers with 3D X-bracing, ceramic insulators & red/white aviation bands (0.16m, 10 instances); concrete utility poles with transformer drums & streetlamps (0.12m, 16 instances)"
+    },
+    {
+      "id": "mv-suburban-architecture",
+      "path": "src/world/buildSuburbs.ts",
+      "role": "suburban-buildings-and-terrain",
+      "shippedInBuild": true,
+      "source": "procedural-microvoxel",
+      "author": "Grok Bot (Pure-Code Micro-Voxel Engine)",
+      "licence": "MIT",
+      "seed": 19930407,
+      "archetypes": {
+        "gabledTerracotta": {
+          "voxels": 27038,
+          "quads": 25817,
+          "triangles": 51634,
+          "vertices": 103268,
+          "voxelSize": 0.16,
+          "instances": 34
+        },
+        "gabledSlate": {
+          "voxels": 27038,
+          "quads": 25728,
+          "triangles": 51456,
+          "vertices": 102912,
+          "voxelSize": 0.16,
+          "instances": 26
+        },
+        "modernTwoStory": {
+          "voxels": 18528,
+          "quads": 19014,
+          "triangles": 38028,
+          "vertices": 76056,
+          "voxelSize": 0.16,
+          "instances": 26
+        },
+        "midRiseApartment": {
+          "voxels": 27794,
+          "quads": 26913,
+          "triangles": 53826,
+          "vertices": 107652,
+          "voxelSize": 0.18,
+          "instances": 28
+        },
+        "cornerShop": {
+          "voxels": 19277,
+          "quads": 16590,
+          "triangles": 33180,
+          "vertices": 66360,
+          "voxelSize": 0.16,
+          "instances": 14
+        },
+        "suburbanShed": {
+          "voxels": 20824,
+          "quads": 19614,
+          "triangles": 39228,
+          "vertices": 78456,
+          "voxelSize": 0.16,
+          "instances": 18
+        }
+      },
+      "modifications": "5 distinct building archetypes (6 instanced meshes, 146 total instances across 3 suburban depth rows) + sunlit terrain & layered blue-hazed mountain ridges"
+    },
+    {
+      "id": "mv-suburban-foliage",
+      "path": "src/world/buildFoliage.ts",
+      "role": "micro-voxel-trees-and-hedgerows",
+      "shippedInBuild": true,
+      "source": "procedural-microvoxel",
+      "author": "Grok Bot (Pure-Code Micro-Voxel Engine)",
+      "licence": "MIT",
+      "seed": 19930407,
+      "archetypes": {
+        "cedar": {
+          "voxels": 2362,
+          "quads": 2102,
+          "triangles": 4204,
+          "vertices": 8408,
+          "voxelSize": 0.15,
+          "instances": 50
+        },
+        "broadLeaf": {
+          "voxels": 4340,
+          "quads": 3305,
+          "triangles": 6610,
+          "vertices": 13220,
+          "voxelSize": 0.16,
+          "instances": 60
+        },
+        "hedgerow": {
+          "voxels": 1575,
+          "quads": 1407,
+          "triangles": 2814,
+          "vertices": 5628,
+          "voxelSize": 0.14,
+          "instances": 100
+        }
+      },
+      "modifications": "3 micro-voxel foliage archetypes (210 total instances): Tall Cedar/Cypress (0.15m), Broad-Leaf Roadside Tree (0.16m), and Trimmed Roadside Hedgerow (0.14m)"
+    },
+    {
+      "id": "mv-traffic-vehicles",
+      "path": "src/world/buildTraffic.ts",
+      "role": "passing-highway-traffic-vehicles",
+      "shippedInBuild": true,
+      "source": "procedural-microvoxel",
+      "author": "Grok Bot (Pure-Code Micro-Voxel Engine)",
+      "licence": "MIT",
+      "seed": 19930407,
+      "voxelSizeM": 0.1,
+      "archetypes": {
+        "boxTruck": {
+          "triangles": 20874,
+          "vertices": 41748,
+          "instances": 1,
+          "speedMps": 23,
+          "laneZ": -11.1
+        },
+        "sedanSilver": {
+          "triangles": 6078,
+          "vertices": 12156,
+          "instances": 1,
+          "speedMps": 33.2,
+          "laneZ": -9.4
+        },
+        "sedanNavy": {
+          "triangles": 5642,
+          "vertices": 11284,
+          "instances": 1,
+          "speedMps": 33.2,
+          "laneZ": -9.4
+        },
+        "sedanRed": {
+          "triangles": 5820,
+          "vertices": 11640,
+          "instances": 1,
+          "speedMps": 33.2,
+          "laneZ": -9.4
+        },
+        "suv": {
+          "triangles": 6054,
+          "vertices": 12108,
+          "instances": 1,
+          "speedMps": 23,
+          "laneZ": -11.1
+        },
+        "van": {
+          "triangles": 9720,
+          "vertices": 19440,
+          "instances": 1,
+          "speedMps": 23,
+          "laneZ": -11.1
+        },
+        "coachBus": {
+          "triangles": 22544,
+          "vertices": 45088,
+          "instances": 1,
+          "speedMps": 23,
+          "laneZ": -11.1
+        }
+      },
+      "modifications": "5 vehicle archetypes (7 meshes incl. 3 sedan paints) at 0.10 m voxels, drawn crisp after the shutter-blur pass because their relative speed vs the 28 m/s car is only ~5 m/s. Placed on two frontage lanes beyond the Jersey barrier (z=-9.4 overtaking, z=-11.1 cruising) where wheels are visible above the barrier top."
+    }
+  ]
+}

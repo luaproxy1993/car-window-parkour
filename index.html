@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Car Window Parkour — Section 01: Suburban Drive</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <div id="viewport-shell">
+        <div id="window-stage">
+          <canvas id="game-canvas"></canvas>
+          <div id="telemetry-pill" aria-hidden="true">
+            <span id="hud-speed">101 km/h</span>
+            <span class="dot">·</span>
+            <span id="hud-track">POWERLINE</span>
+            <span class="dot">·</span>
+            <span id="hud-time">0.00s</span>
+          </div>
+        </div>
+        <div id="console-deck" aria-label="Car Interior Console (Stage 3 Control Deck Placeholder)">
+          <div class="console-lip"></div>
+          <div class="console-header">
+            <span class="console-badge">STAGE 2A · MICRO-VOXEL & SUNLIGHT</span>
+            <span class="console-hint">01-SUBURBAN-DRIVE · 28 m/s</span>
+          </div>
+          <div class="console-grid">
+            <div class="pad-zone">
+              <div class="pad-ring">
+                <span class="pad-label">DEPTH SHIFT</span>
+                <span class="pad-sub">GUARDRAIL / WIRE / ROOF</span>
+              </div>
+            </div>
+            <div class="pad-zone">
+              <div class="pad-ring">
+                <span class="pad-label">VAULT / SLIDE</span>
+                <span class="pad-sub">STAGE 3 THUMB DECK</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
