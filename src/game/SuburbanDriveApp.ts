@@ -11,7 +11,12 @@ import { buildPowerlines, type PowerlineAssetSummary } from "../world/buildPower
 import { buildSuburbs, type SuburbAssetSummary } from "../world/buildSuburbs";
 import { buildLandmarks, type LandmarkAssetSummary } from "../world/buildLandmarks";
 import { buildFoliage, type FoliageAssetSummary } from "../world/buildFoliage";
-import { buildTraffic, type TrafficAssetSummary, type VehicleKind } from "../world/buildTraffic";
+import {
+  buildTraffic,
+  type TrafficAssetSummary,
+  type VehicleKind,
+  type VehicleRoofBounds
+} from "../world/buildTraffic";
 import { buildCarInterior } from "../world/buildCarInterior";
 import { buildStickman } from "../world/buildStickman";
 import { buildTrickVfx } from "../world/buildTrickVfx";
@@ -44,6 +49,7 @@ export interface GameDebugState {
   voxelMetrics: VoxelSceneMetrics;
   pose: StickmanPose;
   combo: ComboHudSnapshot;
+  roofs: VehicleRoofBounds[];
 }
 
 export interface GameHandle {
@@ -187,11 +193,16 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
     traffic.update(simTime, carX);
 
     const nearbyVehicle = traffic.getNearbyTallVehicle(carX);
+    const roofs = traffic.getVehicleRoofs();
 
     // Update stickman pose (PLAY combo engine or deterministic autopilot)
     currentPose = autopilot
-      ? comboEngine.fromAutopilot(sampleAutopilotPose(simTime), nearbyVehicle)
-      : comboEngine.step(dt, simTime, carX, nearbyVehicle);
+      ? comboEngine.fromAutopilot(sampleAutopilotPose(simTime), nearbyVehicle, roofs)
+      : comboEngine.step(dt, simTime, carX, nearbyVehicle, roofs);
+
+    for (const b of comboEngine.consumeVehicleBounces()) {
+      traffic.triggerVehicleBounce(b.id, b.strength);
+    }
 
     // Apply subtle FOV kick on Special trigger
     const targetFov = CAMERA.fov + comboEngine.getFovKick();
@@ -239,7 +250,8 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
       backend,
       voxelMetrics: getMetrics(),
       pose: currentPose,
-      combo: hud
+      combo: hud,
+      roofs: traffic.getVehicleRoofs()
     };
   };
 
@@ -278,7 +290,8 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
         backend,
         voxelMetrics: getMetrics(),
         pose: currentPose,
-        combo: comboEngine.getHud()
+        combo: comboEngine.getHud(),
+        roofs: traffic.getVehicleRoofs()
       };
     },
     setAutopilot(enabled: boolean) {

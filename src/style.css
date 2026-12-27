@@ -737,3 +737,24 @@ body {
 #wipeout-retry-btn:active {
   transform: scale(0.96);
 }
+
+
+.track-pill.is-car-none {
+  background: rgba(15, 23, 34, 0.55);
+  color: #64748b;
+  border: 1px solid rgba(100, 116, 139, 0.3);
+}
+
+.track-pill.is-car-ready {
+  background: rgba(251, 146, 60, 0.28);
+  color: #fed7aa;
+  border: 1px solid rgba(251, 146, 60, 0.85);
+  box-shadow: 0 0 8px rgba(251, 146, 60, 0.38);
+}
+
+.track-pill.is-car-riding {
+  background: rgba(250, 204, 21, 0.36);
+  color: #fef08a;
+  border: 1px solid rgba(250, 204, 21, 0.95);
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.55);
+}

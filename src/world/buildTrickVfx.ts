@@ -48,7 +48,10 @@ export function buildTrickVfx(scene: THREE.Scene): TrickVfxSystem {
       color: 0x7ef3ff,
       transparent: true,
       opacity: 0,
-      side: THREE.DoubleSide,
+      // FrontSide only: the ring faces the camera (+Z), and DoubleSide on this
+      // transparent ring triggered a ~50s SwiftShader stall the first time a
+      // burst ring was drawn late in a run (e.g. landing on a car roof).
+      side: THREE.FrontSide,
       depthWrite: false
     });
     const mesh = new THREE.Mesh(ringGeo, mat);

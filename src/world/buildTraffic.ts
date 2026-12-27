@@ -44,6 +44,25 @@ export interface TallVehicleHit {
   readonly speedMps: number;
 }
 
+/** Stage 5: every passing vehicle is a real landable roof platform. */
+export type CarRoofKind = "sedan" | "suv" | "van" | "truck" | "bus";
+
+export interface VehicleRoofBounds {
+  readonly id: string;
+  readonly kind: CarRoofKind;
+  /** Live world-X extents of the landable roof (cabin roof / cargo box / bus roof). */
+  readonly xMin: number;
+  readonly xMax: number;
+  /** Live world-Y of the rendered roof top, including the current suspension dip. */
+  readonly roofY: number;
+  readonly centerX: number;
+  readonly z: number;
+  readonly speedMps: number;
+  readonly lane: "overtake" | "cruise";
+  /** Current suspension dip (<= 0 while compressed). */
+  readonly dipY: number;
+}
+
 export interface TrafficAssetSummary {
   readonly kind: VehicleKind;
   readonly voxelSize: number;
@@ -60,6 +79,11 @@ export interface TrafficSystem {
   readonly stats: Record<VehicleKind, TrafficAssetSummary>;
   update(t: number, carX: number): void;
   getNearbyTallVehicle(worldX: number, maxDistX?: number): TallVehicleHit | null;
+  /** Live roof bounds for every active vehicle (sorted by centerX). */
+  getVehicleRoofs(): VehicleRoofBounds[];
+  getVehicleRoofById(id: string): VehicleRoofBounds | null;
+  /** Subtle suspension dip when the stickman lands on / jumps off a roof. */
+  triggerVehicleBounce(id: string, strength?: number): void;
 }
 
 const VS = 0.1;
@@ -576,6 +600,7 @@ function makeCoachBus(): Built {
 // Traffic choreography (22 active micro-voxel vehicles on a tight 132m cycle)
 // ---------------------------------------------------------------------------
 interface TrafficEntry {
+  id?: string;
   kind: VehicleKind;
   /** Relative X (vehicle centre minus car X) at t = 0 */
   relAtZero: number;
@@ -623,6 +648,31 @@ const SCHEDULE: readonly TrafficEntry[] = [
 ];
 
 const WRAP_SPAN = 132;
+
+/**
+ * Landable roof geometry per vehicle kind, measured from the voxel models
+ * (voxel size 0.10m, local origin at vehicle centre). localMinX/localMaxX are the
+ * flat roof extents; roofTopY is the rendered top surface of that roof.
+ */
+const ROOF_GEOMETRY: Record<VehicleKind, { kind: CarRoofKind; localMinX: number; localMaxX: number; roofTopY: number }> = {
+  sedanSilver: { kind: "sedan", localMinX: -0.8, localMaxX: 0.6, roofTopY: 1.5 },
+  sedanNavy: { kind: "sedan", localMinX: -0.8, localMaxX: 0.6, roofTopY: 1.5 },
+  sedanRed: { kind: "sedan", localMinX: -0.8, localMaxX: 0.6, roofTopY: 1.5 },
+  sedanTeal: { kind: "sedan", localMinX: -0.8, localMaxX: 0.6, roofTopY: 1.5 },
+  suv: { kind: "suv", localMinX: -1.8, localMaxX: 0.7, roofTopY: 1.8 },
+  van: { kind: "van", localMinX: -2.5, localMaxX: 2.1, roofTopY: 2.2 },
+  boxTruck: { kind: "truck", localMinX: -3.6, localMaxX: 1.6, roofTopY: 3.4 },
+  coachBus: { kind: "bus", localMinX: -5.1, localMaxX: 5.1, roofTopY: 3.4 }
+};
+
+SCHEDULE.forEach((e, i) => {
+  e.id = "veh-" + i;
+});
+
+interface BounceState {
+  amp: number;
+  age: number;
+}
 
 export function buildTraffic(): TrafficSystem {
   const scene = new THREE.Scene();
@@ -688,6 +738,14 @@ export function buildTraffic(): TrafficSystem {
   const dummy = new THREE.Object3D();
   let lastT = 0;
   let lastCarX = 0;
+  const bounces = new Map<string, BounceState>();
+
+  const bounceDip = (id: string): number => {
+    const b = bounces.get(id);
+    if (!b) return 0;
+    // Damped suspension: quick compression, soft rebound, settled within ~0.6s
+    return -b.amp * Math.exp(-b.age * 6.2) * Math.cos(b.age * 15.0);
+  };
 
   const computeRelX = (e: TrafficEntry, t: number, carX: number): number => {
     let rel = e.relAtZero + e.speedMps * t - carX;
@@ -696,8 +754,13 @@ export function buildTraffic(): TrafficSystem {
   };
 
   const update = (t: number, carX: number) => {
+    const dtSim = Math.max(0, Math.min(0.1, t - lastT));
     lastT = t;
     lastCarX = carX;
+    for (const [id, b] of bounces) {
+      b.age += dtSim;
+      if (b.age > 0.9) bounces.delete(id);
+    }
 
     const sunDir = new THREE.Vector3(0.58, 0.54, 0.61).normalize();
     sun.position.set(carX + sunDir.x * 68, sunDir.y * 68, -16 + sunDir.z * 68);
@@ -710,7 +773,7 @@ export function buildTraffic(): TrafficSystem {
       list.forEach((e, i) => {
         const rel = computeRelX(e, t, carX);
         const wx = carX + rel;
-        dummy.position.set(wx, ROAD_DATUM_Y, e.laneZ);
+        dummy.position.set(wx, ROAD_DATUM_Y + bounceDip(e.id!), e.laneZ);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
@@ -748,6 +811,38 @@ export function buildTraffic(): TrafficSystem {
     return best;
   };
 
+  const roofFor = (e: TrafficEntry): VehicleRoofBounds => {
+    const geo = ROOF_GEOMETRY[e.kind];
+    const wx = lastCarX + computeRelX(e, lastT, lastCarX);
+    const dip = bounceDip(e.id!);
+    return {
+      id: e.id!,
+      kind: geo.kind,
+      xMin: wx + geo.localMinX,
+      xMax: wx + geo.localMaxX,
+      roofY: ROAD_DATUM_Y + geo.roofTopY + dip,
+      centerX: wx,
+      z: e.laneZ,
+      speedMps: e.speedMps,
+      lane: e.laneZ === LANE_OVERTAKE_Z ? "overtake" : "cruise",
+      dipY: dip
+    };
+  };
+
+  const getVehicleRoofs = (): VehicleRoofBounds[] =>
+    SCHEDULE.map(roofFor).sort((a, b) => a.centerX - b.centerX);
+
+  const getVehicleRoofById = (id: string): VehicleRoofBounds | null => {
+    const e = SCHEDULE.find((v) => v.id === id);
+    return e ? roofFor(e) : null;
+  };
+
+  const triggerVehicleBounce = (id: string, strength = 1) => {
+    const amp = 0.085 * Math.max(0.3, Math.min(1.6, strength));
+    const prev = bounces.get(id);
+    bounces.set(id, { amp: Math.max(amp, prev ? prev.amp * 0.6 : 0), age: 0 });
+  };
+
   update(0, 0);
 
   const stats = {} as Record<VehicleKind, TrafficAssetSummary>;
@@ -768,5 +863,5 @@ export function buildTraffic(): TrafficSystem {
 
   void TRACKS;
   void CAR_SPEED_MPS;
-  return { scene, stats, update, getNearbyTallVehicle };
+  return { scene, stats, update, getNearbyTallVehicle, getVehicleRoofs, getVehicleRoofById, triggerVehicleBounce };
 }

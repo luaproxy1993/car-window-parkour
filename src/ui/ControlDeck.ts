@@ -44,6 +44,7 @@ export function mountControlDeck(callbacks: ControlDeckCallbacks): ControlDeckHa
   const pillWireEl = document.getElementById("pill-wire");
   const pillRoofEl = document.getElementById("pill-roof");
   const pillRailEl = document.getElementById("pill-rail");
+  const pillCarEl = document.getElementById("pill-car");
   const hazardBannerEl = document.getElementById("hazard-banner");
   const wipeoutFlashEl = document.getElementById("wipeout-flash");
   const wipeoutOverlayEl = document.getElementById("wipeout-overlay");
@@ -245,6 +246,13 @@ export function mountControlDeck(callbacks: ControlDeckCallbacks): ControlDeckHa
     applyPillState(pillWireEl, hud.trackStatus.powerline);
     applyPillState(pillRoofEl, hud.trackStatus.rooftop);
     applyPillState(pillRailEl, hud.trackStatus.guardrail);
+    if (pillCarEl) {
+      pillCarEl.classList.toggle("is-car-riding", hud.carStatus === "riding");
+      pillCarEl.classList.toggle("is-car-ready", hud.carStatus === "ready");
+      pillCarEl.classList.toggle("is-car-none", hud.carStatus === "none");
+      pillCarEl.textContent =
+        hud.carStatus === "riding" ? "CAR ROOF" : hud.carStatus === "ready" ? "CAR READY" : "CAR";
+    }
 
     // High-contrast top hazard warning banner
     if (hazardBannerEl) {
@@ -307,7 +315,7 @@ export function mountControlDeck(callbacks: ControlDeckCallbacks): ControlDeckHa
 
     // Interactive tall-vehicle proximity cue
     if (vehicleCueEl) {
-      if (hud.nearbyVehicleLabel && !autopilot && !hud.wipedOut) {
+      if (hud.nearbyVehicleLabel && !autopilot && !hud.wipedOut && !hud.hazardBanner && hud.carStatus !== "riding") {
         vehicleCueEl.textContent = hud.nearbyVehicleLabel;
         vehicleCueEl.classList.add("is-visible");
       } else {

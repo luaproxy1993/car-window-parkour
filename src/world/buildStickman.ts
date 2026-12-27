@@ -164,6 +164,19 @@ export function buildStickman(scene: THREE.Scene): StickmanRig {
       rightUpperArm.rotation.x = -1.15 - sway;
       leftUpperArm.rotation.z = 0.25;
       rightUpperArm.rotation.z = -0.25;
+    } else if (anim === "car_surf") {
+      // Car-roof surf: athletic crouch, arms out for balance, feet planted on the roof
+      const sway = Math.sin(t * 12.5) * 0.1;
+      hips.position.y = 0.78 + Math.abs(Math.sin(t * 9.0)) * 0.035;
+      torso.rotation.z = -0.5 + sway;
+      leftUpperLeg.rotation.z = 0.62;
+      leftLowerLeg.rotation.z = -1.05;
+      rightUpperLeg.rotation.z = -0.5;
+      rightLowerLeg.rotation.z = -0.72;
+      leftUpperArm.rotation.x = 1.05 + sway;
+      rightUpperArm.rotation.x = -1.05 - sway;
+      leftUpperArm.rotation.z = 0.35;
+      rightUpperArm.rotation.z = -0.2;
     } else if (anim === "grind_rail" || anim === "grind_vehicle" || anim === "skim") {
       // Deep forward-leaning spark-slide crouch
       hips.position.y = 0.72;
