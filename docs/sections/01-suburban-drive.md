@@ -188,3 +188,12 @@ Files owned by `01-suburban-drive`:
 - **Dense Depth-Occluded Traffic (`src/world/buildTraffic.ts`, `src/render/motionBlurPass.ts`):** Upgraded to 22 active micro-voxel vehicles (8 archetypes incl. teal sedan) on a tighter 132m cycle so 1–2 vehicles pass every 1–2 seconds. Added dual-depth target compositing in `motionBlurPass.ts` so the near Jersey barrier, W-beam, and delineators cleanly occlude lower vehicle tires. Exposed `getNearbyTallVehicle(worldX)` for interactive Box Truck & Coach Bus roof grinds/vaults.
 - **Expanded Micro-Voxel Landmarks & Buildings (`src/world/buildLandmarks.ts`, `src/world/buildSuburbs.ts`):** Added Pedestrian Overpass Footbridge, Roadside Gas Station, Tall Roadside Billboards (2 variants), Hillside Water Tower, Red-White Radio Mast, Distant Yellow Construction Crane, plus Mint-Roof Villa and Warm Brick Townhouse suburban building archetypes.
 - **Captures:** `captures/stage3-combo/`.
+
+
+## Stage 4: 1280m Multi-Zone Route, Track Gaps & Wipeout Stakes
+- **Macro-Route (`src/layout/routeZones.ts`)**: Deterministic `1280m` repeating loop (~45.7s at 28 m/s) across 4 visually distinct biomes:
+  1. `0–360m` **SUBURBS** (wire gap #1 at `210–295m`, 1 distant water tower, 1 radio mast).
+  2. `360–660m` **COMMERCIAL** (wire gap #2 at `450–560m`, 1 gas station, 1 pedestrian overpass, 2 billboards).
+  3. `660–960m` **COUNTRYSIDE** (rooftop gap begins at `665m`, sunlit terraced farm fields, greenhouses, farm silos, 4 spinning wind turbines, only 1 yellow crane at `925m`, wire cuts out at `900m`).
+  4. `960–1280m` **RIVER BRIDGE** (Steel Warren Truss bridge + concrete piers + shimmering blue river at `960–1220m`; NO wires `900–1210m` and NO rooftops `960–1220m` — ride Guardrail or passing truck/bus roofs!).
+- **Real Track-Gap Wipeout & Instant Retry**: 280ms coyote window off ended wires/rooftops, top Zone/Track-Status strip + `⚠ WIRE/ROOF ENDS` lookahead banner, dramatic tumbling Wipeout fall + Combo Lost + instant `RETRY [SPACE]`.

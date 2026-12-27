@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { SECTION_SEED, createSeededRng } from "../layout/suburbanLayout";
+import { ROUTE_CYCLE_M, isRiverAt } from "../layout/routeZones";
 import { VoxelGrid, jitterColor, shadeColor } from "../voxels/VoxelGrid";
 import { buildGreedyVoxelMesh, createVoxelMaterial, type VoxelMeshStats } from "../voxels/greedyMesher";
 
@@ -173,61 +174,64 @@ export function buildFoliage(scene: THREE.Scene): FoliageSystem {
   const broadMeshData = makeBroadLeafTreeGeometry();
   const hedgeMeshData = makeHedgerowGeometry();
 
-  const mat = createVoxelMaterial({ roughness: 0.9, metalness: 0.0 });
-  const rng = createSeededRng(SECTION_SEED + 399);
+  const mat = createVoxelMaterial({ roughness: 0.90, metalness: 0.02 });
 
-  // Tile span matches suburbs so foliage wraps seamlessly without popping
-  const TILE_SPAN = 320.0;
+  const TILE_SPAN = ROUTE_CYCLE_M;
+  const rng = createSeededRng(SECTION_SEED + 499);
+
   const cedarList: FoliagePlacement[] = [];
   const broadList: FoliagePlacement[] = [];
   const hedgeList: FoliagePlacement[] = [];
 
-  // 1. Dense roadside embankment hedgerows & shrubs (z = -7.2m .. -10.8m)
-  for (let x = 0; x < TILE_SPAN; x += 6.4) {
-    if (rng() < 0.85) {
+  // Roadside hedgerows & embankment trees (ZERO over River Bridge 955..1225m!)
+  for (let x = 3.0; x < TILE_SPAN - 3.0; x += 8.2) {
+    if (isRiverAt(x) || isRiverAt(x - 6) || isRiverAt(x + 6)) continue;
+    // Skip right in front of Zone 2 Gas Station & Overpass
+    if (Math.abs(x - 468) < 14 || Math.abs(x - 518) < 10) continue;
+
+    const isCountryside = x >= 660 && x < 955;
+    const isCommercial = x >= 360 && x < 660;
+
+    if (!isCommercial || rng() < 0.45) {
       hedgeList.push({
-        localX: x + (rng() - 0.5) * 2.2,
-        y: -0.05,
-        z: -13.4 - rng() * 1.8,
-        rotY: (rng() - 0.5) * 0.6,
-        scale: 0.85 + rng() * 0.45
+        localX: x + (rng() - 0.5) * 1.4,
+        y: -0.02,
+        z: -14.2 - rng() * 1.8,
+        rotY: (rng() - 0.5) * 0.2,
+        scale: 0.85 + rng() * 0.3
       });
+    }
+
+    // Sparse rural windbreak trees in countryside, lush trees in suburbs
+    const treeChance = isCountryside ? 0.24 : isCommercial ? 0.32 : 0.62;
+    if (rng() < treeChance) {
+      const treeZ = -16.8 - rng() * 3.8;
+      if (rng() < 0.55) {
+        broadList.push({
+          localX: x + (rng() - 0.5) * 2.0,
+          y: -0.04,
+          z: treeZ,
+          rotY: rng() * Math.PI * 2,
+          scale: 0.82 + rng() * 0.32
+        });
+      } else {
+        cedarList.push({
+          localX: x + (rng() - 0.5) * 2.0,
+          y: -0.04,
+          z: treeZ,
+          rotY: rng() * Math.PI * 2,
+          scale: 0.85 + rng() * 0.38
+        });
+      }
     }
   }
 
-  // 2. Roadside & between-house trees (z = -14m .. -23m and z = -25m .. -34m)
-  for (let x = 0; x < TILE_SPAN; x += 9.5) {
-    const pick = rng();
-    const jitterX = (rng() - 0.5) * 3.5;
-    if (pick < 0.42) {
-      broadList.push({
-        localX: x + jitterX,
-        y: -0.05,
-        z: -15.5 - rng() * 6.5,
-        rotY: rng() * Math.PI * 2,
-        scale: 0.78 + rng() * 0.36
-      });
-    } else if (pick < 0.72) {
-      cedarList.push({
-        localX: x + jitterX,
-        y: -0.05,
-        z: -19.5 - rng() * 6.0,
-        rotY: rng() * Math.PI * 2,
-        scale: 0.82 + rng() * 0.40
-      });
-    } else {
-      hedgeList.push({
-        localX: x + jitterX,
-        y: -0.05,
-        z: -14.0 - rng() * 4.5,
-        rotY: rng() * Math.PI,
-        scale: 1.0 + rng() * 0.4
-      });
-    }
-  }
+  // Mid-ground neighborhood & countryside hillside trees (ZERO over River Bridge!)
+  for (let x = 6.0; x < TILE_SPAN - 6.0; x += 14.0) {
+    if (isRiverAt(x) || isRiverAt(x - 8) || isRiverAt(x + 8)) continue;
+    const isCountryside = x >= 660 && x < 955;
+    if (isCountryside && rng() < 0.65) continue; // Keep countryside open for windmills/greenhouses/silos
 
-  // 3. Mid-suburban trees nestled between back rows (z = -36m .. -60m)
-  for (let x = 0; x < TILE_SPAN; x += 11.0) {
     const z = -36.5 - rng() * 24.0;
     const lx = x + (rng() - 0.5) * 4.0;
     if (rng() < 0.52) {
@@ -253,8 +257,8 @@ export function buildFoliage(scene: THREE.Scene): FoliageSystem {
     geo: THREE.BufferGeometry,
     placements: FoliagePlacement[]
   ) => {
-    const copies = 2; // Two tiles straddling carX for infinite scrolling
-    const mesh = new THREE.InstancedMesh(geo, mat, placements.length * copies);
+    const copies = 2;
+    const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, placements.length * copies));
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;

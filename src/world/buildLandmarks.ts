@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { ROUTE_CYCLE_M, RIVER_BRIDGE_SPAN } from "../layout/routeZones";
 import {
   ROAD_DATUM_Y,
   SECTION_SEED,
@@ -12,6 +13,11 @@ import {
 } from "../voxels/greedyMesher";
 
 export interface LandmarkAssetSummary {
+  readonly greenhouse: VoxelMeshStats & { instances: number };
+  readonly farmSilo: VoxelMeshStats & { instances: number };
+  readonly windTurbine: VoxelMeshStats & { instances: number };
+  readonly bridgeTrussBay: VoxelMeshStats & { instances: number };
+  readonly bridgePier: VoxelMeshStats & { instances: number };
   readonly pedestrianOverpass: VoxelMeshStats & { instances: number };
   readonly gasStation: VoxelMeshStats & { instances: number };
   readonly roadsideBillboardA: VoxelMeshStats & { instances: number };
@@ -24,7 +30,7 @@ export interface LandmarkAssetSummary {
 export interface LandmarkSystem {
   readonly group: THREE.Group;
   readonly stats: LandmarkAssetSummary;
-  update(carX: number): void;
+  update(carX: number, simTime?: number): void;
 }
 
 /**
@@ -381,12 +387,256 @@ interface LandmarkPlacement {
   scale: number;
 }
 
+/**
+ * New Zone 3 Micro-Voxel Agricultural Greenhouse (voxelSize = 0.20m)
+ * Arched translucent-look poly tunnel with galvanized aluminum hoop ribs & emerald crop beds.
+ */
+function makeGreenhouseGeometry() {
+  const rng = createSeededRng(SECTION_SEED + 811);
+  const g = new VoxelGrid(56, 22, 26);
+
+  // Concrete low foundation curb & fertile dark soil floor
+  g.fillBox(0, 0, 0, 56, 2, 26, 0xb8b5ad, rng, 0.03);
+  g.fillBox(2, 1, 2, 54, 2, 24, 0x5c4738, rng, 0.04);
+
+  // Lush emerald crop rows inside
+  for (let row = 0; row < 3; row++) {
+    const rz = 4 + row * 7;
+    g.fillBox(4, 2, rz, 52, 5, rz + 4, 0x488a3e, rng, 0.06);
+    g.fillBox(5, 5, rz + 1, 51, 6, rz + 3, 0x67ad4d, rng, 0.06);
+  }
+
+  // Arched white/icy-blue poly canopy + aluminum ribs every 8 voxels
+  const cz = 13;
+  const radius = 12;
+  for (let x = 0; x < 56; x++) {
+    const isRib = x % 8 === 0 || x === 55;
+    for (let z = 0; z < 26; z++) {
+      const dz = z - cz;
+      const archH = Math.round(Math.sqrt(Math.max(0, radius * radius - dz * dz)) * 1.15);
+      const yTop = Math.min(20, 4 + archH);
+      if (z === 0 || z === 25) {
+        g.fillBox(x, 2, z, x + 1, 6, z + 1, isRib ? 0x8d99a4 : 0xddebf2, rng, 0.02);
+      }
+      g.set(x, yTop, z, isRib ? 0x8a97a2 : jitterColor(0xe6f2f7, rng, 0.02));
+      if (yTop > 5) {
+        g.set(x, yTop - 1, z, isRib ? 0x9aa6b0 : jitterColor(0xd5e8f0, rng, 0.02));
+      }
+    }
+  }
+  // End gable glass panels + ventilation fan
+  for (const ex of [0, 55]) {
+    for (let z = 2; z < 24; z++) {
+      const dz = z - cz;
+      const archH = Math.round(Math.sqrt(Math.max(0, radius * radius - dz * dz)) * 1.15);
+      const yTop = Math.min(19, 4 + archH);
+      g.fillBox(ex, 2, z, ex + 1, yTop, z + 1, 0xd8eaf2, rng, 0.02);
+    }
+    g.fillBox(ex, 2, 10, ex + 1, 11, 16, 0x7c8a96);
+  }
+
+  return buildGreedyVoxelMesh(g, { voxelSize: 0.20, origin: [28, 0, 13] });
+}
+
+/**
+ * New Zone 3 Micro-Voxel Red-and-Cream Farm Silo + Barn Annex (voxelSize = 0.20m)
+ */
+function makeFarmSiloGeometry() {
+  const rng = createSeededRng(SECTION_SEED + 812);
+  const g = new VoxelGrid(42, 58, 30);
+  const scx = 12;
+  const scz = 15;
+
+  // Cylindrical grain silo tower (classic cream-white lower + barn-red upper accent band)
+  for (let y = 0; y < 44; y++) {
+    for (let x = scx - 8; x <= scx + 8; x++) {
+      for (let z = scz - 8; z <= scz + 8; z++) {
+        const d2 = (x - scx) ** 2 + (z - scz) ** 2;
+        if (d2 <= 62 && d2 >= 42) {
+          const isBand = y % 7 === 0;
+          const isRedZone = y >= 28 && y < 38;
+          const col = isBand ? 0x7d858c : isRedZone ? 0xc23e32 : 0xeee8da;
+          g.set(x, y, z, jitterColor(col, rng, 0.03));
+        }
+      }
+    }
+  }
+  // Silver hemispherical dome roof
+  for (let y = 44; y < 56; y++) {
+    const dy = y - 44;
+    const r = Math.sqrt(Math.max(0, 64 - dy * dy * 1.45));
+    for (let x = scx - 8; x <= scx + 8; x++) {
+      for (let z = scz - 8; z <= scz + 8; z++) {
+        const d = Math.hypot(x - scx, z - scz);
+        if (d <= r && d >= Math.max(0, r - 1.8)) {
+          g.set(x, y, z, jitterColor(0xc4cdd4, rng, 0.03));
+        }
+      }
+    }
+  }
+  // External galvanized ladder & chute facing highway (+Z)
+  g.fillBox(scx - 1, 2, scz + 8, scx + 2, 44, scz + 10, 0x9aa4ad, rng, 0.03);
+
+  // Classic red timber barn annex beside silo
+  g.fillBox(19, 0, 5, 40, 18, 25, 0xb83a2e, rng, 0.04);
+  // White barn door X-trim facing +Z
+  g.fillBox(26, 0, 24, 34, 11, 26, 0xf2f0ea);
+  g.fillBox(27, 1, 25, 33, 10, 26, 0x9c2e24);
+  g.fillLine(27, 1, 25, 33, 10, 25, 0xf2f0ea, 0);
+  g.fillLine(33, 1, 25, 27, 10, 25, 0xf2f0ea, 0);
+  // Pitched barn roof
+  g.fillPitchedRoof({
+    x0: 18,
+    z0: 4,
+    x1: 41,
+    z1: 26,
+    baseY: 18,
+    peakHeight: 9,
+    ridgeAxis: "x",
+    tileColor: 0x525b63,
+    ridgeColor: 0x3b4248,
+    gableWallColor: 0xb83a2e,
+    eaveTrimColor: 0xf2f0ea,
+    rng
+  });
+
+  return buildGreedyVoxelMesh(g, { voxelSize: 0.20, origin: [20, 0, 15] });
+}
+
+/**
+ * New Zone 3 Micro-Voxel Wind Turbine Tower + Nacelle (voxelSize = 0.28m, ~24m tall!)
+ * Rotor is built separately so it spins smoothly in real time.
+ */
+function makeWindTurbineTowerGeometry() {
+  const rng = createSeededRng(SECTION_SEED + 813);
+  const g = new VoxelGrid(16, 86, 20);
+  const cx = 8;
+  const cz = 10;
+
+  // Concrete octagonal pad
+  g.fillBox(cx - 5, 0, cz - 5, cx + 6, 3, cz + 6, 0xa8a59e, rng, 0.03);
+
+  // Tapered matte-white tubular steel tower with red aviation warning stripe near top
+  for (let y = 3; y < 80; y++) {
+    const r = y < 22 ? 2.6 : y < 52 ? 2.0 : 1.5;
+    const isRedStripe = y >= 68 && y <= 72;
+    const col = isRedStripe ? 0xe03d2e : 0xf0f3f5;
+    for (let x = cx - 3; x <= cx + 3; x++) {
+      for (let z = cz - 3; z <= cz + 3; z++) {
+        if (Math.hypot(x - cx, z - cz) <= r) {
+          g.set(x, y, z, jitterColor(col, rng, 0.015));
+        }
+      }
+    }
+  }
+
+  // Sleek aerodynamic nacelle housing facing +Z (toward highway)
+  g.fillBox(cx - 2, 79, cz - 5, cx + 3, 84, cz + 5, 0xe8edf0, rng, 0.02);
+  g.fillBox(cx - 1, 84, cz - 3, cx + 2, 85, cz + 2, 0xd4dce2);
+
+  return buildGreedyVoxelMesh(g, { voxelSize: 0.28, origin: [cx, 0, cz] });
+}
+
+/** Separate 3-blade rotor mesh centered at hub [0,0,0] for smooth rotation */
+function makeWindTurbineRotorGeometry() {
+  const rng = createSeededRng(SECTION_SEED + 814);
+  const g = new VoxelGrid(66, 66, 6);
+  const cx = 33;
+  const cy = 33;
+  const cz = 3;
+
+  // Nose cone hub
+  g.fillBox(cx - 2, cy - 2, 1, cx + 3, cy + 3, 5, 0xf2f5f7);
+  g.fillBox(cx - 1, cy - 1, 4, cx + 2, cy + 2, 6, 0xe03d2e);
+
+  // 3 tapered aerodynamic blades at 0°, 120°, 240° with red warning tips
+  for (let b = 0; b < 3; b++) {
+    const ang = (b * Math.PI * 2) / 3;
+    const dx = Math.cos(ang);
+    const dy = Math.sin(ang);
+    for (let r = 2; r <= 30; r++) {
+      const px = Math.round(cx + dx * r);
+      const py = Math.round(cy + dy * r);
+      const col = r >= 25 ? 0xe03d2e : 0xf4f7f9;
+      const thick = r < 14 ? 1 : 0;
+      for (let ox = -thick; ox <= thick; ox++) {
+        for (let oy = -thick; oy <= thick; oy++) {
+          g.set(px + ox, py + oy, cz, jitterColor(col, rng, 0.015));
+          g.set(px + ox, py + oy, cz - 1, jitterColor(col, rng, 0.015));
+        }
+      }
+    }
+  }
+
+  return buildGreedyVoxelMesh(g, { voxelSize: 0.28, origin: [cx, cy, cz] });
+}
+
+/**
+ * New Zone 4 Micro-Voxel Steel Warren Truss River Bridge Bay (20m modular bay, voxelSize = 0.22m)
+ * Stands along the outer highway edge (z = -13.2m), framing the sparkling blue river & mountains!
+ */
+function makeBridgeTrussBayGeometry() {
+  const rng = createSeededRng(SECTION_SEED + 815);
+  // 92 x 42 x 12 voxels @ 0.22m -> 20.24m wide x 9.24m tall x 2.64m deep
+  const g = new VoxelGrid(92, 42, 12);
+  const steelMain = 0x5c768e; // Classic blue-gray painted bridge steel
+  const steelDark = 0x455a6e;
+  const steelLight = 0x7a94ab;
+
+  // Slim lower steel girder & bridge curb (keeps wide view of sparkling blue river!)
+  g.fillBox(0, 0, 3, 92, 2, 9, 0x9e9b93, rng, 0.04);
+  g.fillBox(0, 2, 3, 92, 5, 9, steelDark, rng, 0.03);
+  g.fillBox(0, 4, 4, 92, 6, 8, steelLight, rng, 0.03);
+
+  // Heavy top truss chord (y = 36..40)
+  g.fillBox(0, 36, 3, 92, 40, 9, steelMain, rng, 0.03);
+  g.fillBox(0, 40, 4, 92, 41, 8, steelLight, rng, 0.03);
+
+  // Vertical end portal posts & center vertical stanchion
+  for (const vx of [0, 45, 90]) {
+    g.fillBox(vx, 6, 3, Math.min(92, vx + 3), 38, 9, steelMain, rng, 0.03);
+  }
+
+  // Classic open Warren Truss V-diagonals (huge open triangular views to the blue river!)
+  const drawDiagonal = (x0: number, y0: number, x1: number, y1: number) => {
+    for (let z = 4; z <= 7; z++) {
+      g.fillLine(x0, y0, z, x1, y1, z, () => jitterColor(steelMain, rng, 0.03), 1);
+    }
+  };
+  drawDiagonal(2, 7, 23, 37);
+  drawDiagonal(23, 37, 45, 7);
+  drawDiagonal(46, 7, 68, 37);
+  drawDiagonal(68, 37, 89, 7);
+
+  // Gusset plates at truss joints
+  for (const [gx, gy] of [[2, 8], [23, 36], [46, 8], [68, 36], [89, 8]]) {
+    g.fillBox(gx - 2, gy - 2, 3, Math.min(92, gx + 3), Math.min(41, gy + 3), 9, steelDark);
+  }
+
+  return buildGreedyVoxelMesh(g, { voxelSize: 0.22, origin: [0, 0, 6], aoCurve: [1.0, 0.90, 0.78, 0.66] });
+}
+
+/** Heavy weathered concrete river bridge pier descending into the water */
+function makeBridgePierGeometry() {
+  const rng = createSeededRng(SECTION_SEED + 816);
+  // 16 x 22 x 34 voxels @ 0.25m -> 4.0m x 5.5m x 8.5m
+  const g = new VoxelGrid(16, 22, 34);
+
+  // Cutwater concrete pier shaft with dark waterline staining near bottom
+  for (let y = 0; y < 18; y++) {
+    const col = y < 5 ? 0x6f7572 : 0xa3a098;
+    g.fillBox(2, y, 2, 14, y + 1, 32, col, rng, 0.04);
+  }
+  // Flared pier cap beam supporting the highway & truss deck
+  g.fillBox(0, 18, 0, 16, 22, 34, 0xb2afa7, rng, 0.03);
+
+  return buildGreedyVoxelMesh(g, { voxelSize: 0.25, origin: [8, 22, 17] });
+}
+
 export function buildLandmarks(scene: THREE.Scene): LandmarkSystem {
   const group = new THREE.Group();
   group.name = "MicroVoxelLandmarks";
   scene.add(group);
-
-  const voxelMat = createVoxelMaterial({ roughness: 0.82, metalness: 0.08 });
 
   const overpassData = makePedestrianOverpass();
   const gasData = makeGasStation();
@@ -396,41 +646,88 @@ export function buildLandmarks(scene: THREE.Scene): LandmarkSystem {
   const mastData = makeRadioMast();
   const craneData = makeConstructionCrane();
 
-  // Repeating tile span of 240m so every landmark appears regularly along the drive
-  const TILE_SPAN = 240;
+  // New Zone 3 & Zone 4 pure-code micro-voxel archetypes
+  const greenhouseData = makeGreenhouseGeometry();
+  const siloData = makeFarmSiloGeometry();
+  const turbineTowerData = makeWindTurbineTowerGeometry();
+  const turbineRotorData = makeWindTurbineRotorGeometry();
+  const bridgeTrussData = makeBridgeTrussBayGeometry();
+  const bridgePierData = makeBridgePierGeometry();
 
-  const placements: Record<string, LandmarkPlacement[]> = {
-    overpass: [
-      { localX: 44, y: ROAD_DATUM_Y, z: -19.8, rotY: 0, scale: 1.0 },
-      { localX: 178, y: ROAD_DATUM_Y, z: -19.8, rotY: 0, scale: 1.0 }
+  const mat = createVoxelMaterial({ roughness: 0.82, metalness: 0.08 });
+  const TILE_SPAN = ROUTE_CYCLE_M; // 1280m macro-route: major landmarks appear AT MOST ONCE per 1280m!
+
+  const bridgeTrussPlacements: LandmarkPlacement[] = [];
+  for (let x = RIVER_BRIDGE_SPAN.startM; x < RIVER_BRIDGE_SPAN.endM; x += 20.0) {
+    bridgeTrussPlacements.push({
+      localX: x,
+      y: ROAD_DATUM_Y - 0.15,
+      z: -13.3,
+      rotY: 0,
+      scale: 1.0
+    });
+  }
+
+  const bridgePierPlacements: LandmarkPlacement[] = [];
+  for (let x = RIVER_BRIDGE_SPAN.startM + 20; x < RIVER_BRIDGE_SPAN.endM; x += 40.0) {
+    bridgePierPlacements.push({
+      localX: x,
+      y: ROAD_DATUM_Y - 0.1,
+      z: -12.5,
+      rotY: 0,
+      scale: 1.0
+    });
+  }
+
+  const windTurbinePlacements: LandmarkPlacement[] = [
+    { localX: 710, y: ROAD_DATUM_Y - 0.05, z: -72.0, rotY: 0.15, scale: 1.05 },
+    { localX: 775, y: ROAD_DATUM_Y - 0.05, z: -60.0, rotY: -0.1, scale: 1.12 },
+    { localX: 838, y: ROAD_DATUM_Y - 0.05, z: -76.0, rotY: 0.08, scale: 1.0 },
+    { localX: 892, y: ROAD_DATUM_Y - 0.05, z: -64.0, rotY: -0.12, scale: 1.08 }
+  ];
+
+  const placements: Record<
+    | "overpass"
+    | "gas"
+    | "billA"
+    | "billB"
+    | "tower"
+    | "mast"
+    | "crane"
+    | "greenhouse"
+    | "silo"
+    | "turbine"
+    | "bridgeTruss"
+    | "bridgePier",
+    LandmarkPlacement[]
+  > = {
+    // Zone 1 (0..360m Suburbs): 1 distant water tower + 1 distant radio mast
+    tower: [{ localX: 150, y: ROAD_DATUM_Y - 0.05, z: -72.0, rotY: 0.0, scale: 1.05 }],
+    mast: [{ localX: 315, y: ROAD_DATUM_Y - 0.05, z: -82.0, rotY: 0.0, scale: 1.05 }],
+    // Zone 2 (360..660m Commercial): 1 gas station, 1 pedestrian overpass, 2 billboards
+    billA: [{ localX: 405, y: ROAD_DATUM_Y - 0.04, z: -15.5, rotY: -0.12, scale: 1.0 }],
+    gas: [{ localX: 468, y: ROAD_DATUM_Y - 0.04, z: -22.5, rotY: 0.0, scale: 1.02 }],
+    overpass: [{ localX: 518, y: ROAD_DATUM_Y - 0.04, z: -8.5, rotY: 0.0, scale: 1.0 }],
+    billB: [{ localX: 595, y: ROAD_DATUM_Y - 0.04, z: -16.0, rotY: 0.1, scale: 0.96 }],
+    // Zone 3 (660..960m Countryside): greenhouses, farm silos, spinning wind turbines, ONLY 1 crane per 1280m!
+    greenhouse: [
+      { localX: 702, y: ROAD_DATUM_Y - 0.04, z: -30.0, rotY: 0.04, scale: 1.0 },
+      { localX: 768, y: ROAD_DATUM_Y - 0.04, z: -36.0, rotY: -0.05, scale: 1.06 },
+      { localX: 838, y: ROAD_DATUM_Y - 0.04, z: -31.0, rotY: 0.02, scale: 0.98 }
     ],
-    gas: [
-      { localX: 108, y: ROAD_DATUM_Y - 0.04, z: -26.8, rotY: 0, scale: 1.0 },
-      { localX: 224, y: ROAD_DATUM_Y - 0.04, z: -26.8, rotY: 0, scale: 1.0 }
+    silo: [
+      { localX: 735, y: ROAD_DATUM_Y - 0.04, z: -48.0, rotY: 0.15, scale: 1.04 },
+      { localX: 868, y: ROAD_DATUM_Y - 0.04, z: -50.0, rotY: -0.18, scale: 1.0 }
     ],
-    billA: [
-      { localX: 18, y: ROAD_DATUM_Y, z: -18.2, rotY: -0.08, scale: 1.0 },
-      { localX: 146, y: ROAD_DATUM_Y, z: -18.8, rotY: 0.06, scale: 1.0 }
-    ],
-    billB: [
-      { localX: 82, y: ROAD_DATUM_Y, z: -18.5, rotY: 0.05, scale: 1.0 },
-      { localX: 204, y: ROAD_DATUM_Y, z: -18.2, rotY: -0.06, scale: 1.0 }
-    ],
-    tower: [
-      { localX: 62, y: ROAD_DATUM_Y, z: -56.0, rotY: 0.2, scale: 1.05 },
-      { localX: 192, y: ROAD_DATUM_Y, z: -60.0, rotY: -0.3, scale: 1.1 }
-    ],
-    mast: [
-      { localX: 132, y: ROAD_DATUM_Y, z: -74.0, rotY: 0, scale: 1.0 }
-    ],
-    crane: [
-      { localX: 26, y: ROAD_DATUM_Y, z: -64.0, rotY: 0.18, scale: 1.0 },
-      { localX: 162, y: ROAD_DATUM_Y, z: -68.0, rotY: -0.25, scale: 1.05 }
-    ]
+    turbine: windTurbinePlacements,
+    crane: [{ localX: 925, y: ROAD_DATUM_Y - 0.05, z: -66.0, rotY: -0.25, scale: 1.0 }],
+    // Zone 4 (960..1220m River Bridge): Steel Warren Truss bays + concrete piers
+    bridgeTruss: bridgeTrussPlacements,
+    bridgePier: bridgePierPlacements
   };
 
   const createTiled = (geo: THREE.BufferGeometry, list: LandmarkPlacement[]) => {
-    const mesh = new THREE.InstancedMesh(geo, voxelMat, list.length * 2);
+    const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, list.length * 2));
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
@@ -445,34 +742,67 @@ export function buildLandmarks(scene: THREE.Scene): LandmarkSystem {
     createTiled(billBData.geometry, placements.billB),
     createTiled(towerData.geometry, placements.tower),
     createTiled(mastData.geometry, placements.mast),
-    createTiled(craneData.geometry, placements.crane)
+    createTiled(craneData.geometry, placements.crane),
+    createTiled(greenhouseData.geometry, placements.greenhouse),
+    createTiled(siloData.geometry, placements.silo),
+    createTiled(turbineTowerData.geometry, placements.turbine),
+    createTiled(bridgeTrussData.geometry, placements.bridgeTruss),
+    createTiled(bridgePierData.geometry, placements.bridgePier)
   ];
+
+  // Separate spinning rotor InstancedMesh for the 4 countryside wind turbines (x2 tiles)
+  const rotorMesh = new THREE.InstancedMesh(
+    turbineRotorData.geometry,
+    mat,
+    windTurbinePlacements.length * 2
+  );
+  rotorMesh.castShadow = true;
+  rotorMesh.frustumCulled = false;
+  group.add(rotorMesh);
 
   const dummy = new THREE.Object3D();
   let lastTile = Number.NaN;
 
-  const update = (carX: number) => {
+  const update = (carX: number, simTime = 0) => {
     const baseTileX = Math.floor((carX - TILE_SPAN * 0.5) / TILE_SPAN) * TILE_SPAN;
-    if (baseTileX === lastTile) return;
-    lastTile = baseTileX;
 
-    for (const batch of batches) {
-      let idx = 0;
-      for (let copy = 0; copy < 2; copy++) {
-        const originX = baseTileX + copy * TILE_SPAN;
-        for (const p of batch.list) {
-          dummy.position.set(originX + p.localX, p.y, p.z);
-          dummy.rotation.set(0, p.rotY, 0);
-          dummy.scale.setScalar(p.scale);
-          dummy.updateMatrix();
-          batch.mesh.setMatrixAt(idx++, dummy.matrix);
+    if (baseTileX !== lastTile) {
+      lastTile = baseTileX;
+      for (const batch of batches) {
+        let idx = 0;
+        for (let copy = 0; copy < 2; copy++) {
+          const originX = baseTileX + copy * TILE_SPAN;
+          for (const p of batch.list) {
+            dummy.position.set(originX + p.localX, p.y, p.z);
+            dummy.rotation.set(0, p.rotY, 0);
+            dummy.scale.setScalar(p.scale);
+            dummy.updateMatrix();
+            batch.mesh.setMatrixAt(idx++, dummy.matrix);
+          }
         }
+        batch.mesh.instanceMatrix.needsUpdate = true;
       }
-      batch.mesh.instanceMatrix.needsUpdate = true;
     }
+
+    // Smoothly spin all wind turbine rotors every frame
+    let rIdx = 0;
+    for (let copy = 0; copy < 2; copy++) {
+      const originX = baseTileX + copy * TILE_SPAN;
+      for (let i = 0; i < windTurbinePlacements.length; i++) {
+        const p = windTurbinePlacements[i];
+        const hubY = p.y + 81.5 * 0.28 * p.scale;
+        const hubZ = p.z + 5.2 * 0.28 * p.scale;
+        dummy.position.set(originX + p.localX, hubY, hubZ);
+        dummy.rotation.set(0, p.rotY, -(simTime * 1.15 + i * 1.3));
+        dummy.scale.setScalar(p.scale);
+        dummy.updateMatrix();
+        rotorMesh.setMatrixAt(rIdx++, dummy.matrix);
+      }
+    }
+    rotorMesh.instanceMatrix.needsUpdate = true;
   };
 
-  update(0);
+  update(0, 0);
 
   return {
     group,
@@ -483,7 +813,12 @@ export function buildLandmarks(scene: THREE.Scene): LandmarkSystem {
       roadsideBillboardB: { ...billBData.stats, instances: placements.billB.length * 2 },
       waterTower: { ...towerData.stats, instances: placements.tower.length * 2 },
       radioMast: { ...mastData.stats, instances: placements.mast.length * 2 },
-      constructionCrane: { ...craneData.stats, instances: placements.crane.length * 2 }
+      constructionCrane: { ...craneData.stats, instances: placements.crane.length * 2 },
+      greenhouse: { ...greenhouseData.stats, instances: placements.greenhouse.length * 2 },
+      farmSilo: { ...siloData.stats, instances: placements.silo.length * 2 },
+      windTurbine: { ...turbineTowerData.stats, instances: placements.turbine.length * 2 },
+      bridgeTrussBay: { ...bridgeTrussData.stats, instances: placements.bridgeTruss.length * 2 },
+      bridgePier: { ...bridgePierData.stats, instances: placements.bridgePier.length * 2 }
     },
     update
   };

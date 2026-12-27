@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { ROUTE_CYCLE_M, RIVER_BRIDGE_SPAN, hasRooftopAt } from "../layout/routeZones";
 import {
   ROAD_DATUM_Y,
   SECTION_SEED,
@@ -23,7 +24,7 @@ export interface SuburbAssetSummary {
 export interface SuburbsSystem {
   readonly group: THREE.Group;
   readonly stats: SuburbAssetSummary;
-  update(carX: number): void;
+  update(carX: number, simTime?: number): void;
 }
 
 /**
@@ -672,51 +673,155 @@ export function buildSuburbs(scene: THREE.Scene): SuburbsSystem {
   group.name = "MicroVoxelSuburbs";
   scene.add(group);
 
-  const spanX = WORLD_RHYTHM.visibleHalfSpanX * 2.5;
-
-  // 1. Sunlit suburban ground & grassy embankment + residential access street
+  // 1. Zone-aware 1280m tiled terrain: Land [0..960m & 1220..1280m], Countryside Farm Fields [660..960m], River [960..1220m]
   const grassMat = new THREE.MeshStandardMaterial({
-    color: 0x5c7c3e,
+    color: 0x6f8b52,
+    roughness: 0.96,
+    metalness: 0.0
+  });
+  const embankMat = new THREE.MeshStandardMaterial({
+    color: 0x7b985b,
     roughness: 0.95,
     metalness: 0.0
   });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(spanX, 240), grassMat);
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set(0, ROAD_DATUM_Y - 0.06, -124.5);
-  ground.receiveShadow = true;
-  group.add(ground);
-
-  // Sunlit olive-green grassy embankment strip right behind the highway barrier
-  const embankMat = new THREE.MeshStandardMaterial({
-    color: 0x6a8943,
-    roughness: 0.94,
-    metalness: 0.0
-  });
-  const embankment = new THREE.Mesh(new THREE.PlaneGeometry(spanX, 14.5), embankMat);
-  embankment.rotation.x = -Math.PI / 2;
-  embankment.position.set(0, ROAD_DATUM_Y - 0.03, -12.8);
-  embankment.receiveShadow = true;
-  group.add(embankment);
-
-  // Residential paved side street in front of Track 3 suburban houses
   const streetMat = new THREE.MeshStandardMaterial({
-    color: 0x5c6066,
-    roughness: 0.92,
-    metalness: 0.02
+    color: 0x6a6e74,
+    roughness: 0.9,
+    metalness: 0.04
   });
-  const sideStreet = new THREE.Mesh(new THREE.PlaneGeometry(spanX, 5.2), streetMat);
-  sideStreet.rotation.x = -Math.PI / 2;
-  sideStreet.position.set(0, ROAD_DATUM_Y - 0.015, -22.2);
-  sideStreet.receiveShadow = true;
-  group.add(sideStreet);
+  const riverMat = new THREE.MeshStandardMaterial({
+    color: 0x2c8cc9,
+    emissive: 0x104a78,
+    emissiveIntensity: 0.28,
+    roughness: 0.18,
+    metalness: 0.28
+  });
+  const glintMat = new THREE.MeshStandardMaterial({
+    color: 0xd8f3ff,
+    emissive: 0x9be2ff,
+    emissiveIntensity: 0.55,
+    roughness: 0.12,
+    metalness: 0.1
+  });
+  const abutmentMat = new THREE.MeshStandardMaterial({
+    color: 0x9e9b93,
+    roughness: 0.92,
+    metalness: 0.04
+  });
 
-  // 2. Layered Distant Mountain Silhouettes (Photo 3 atmospheric blue-green haze)
+  // Build one 1280m terrain tile group (instantiated x2 straddling carX for seamless infinite looping)
+  const buildTerrainTile = (): { tile: THREE.Group; glints: THREE.Mesh[] } => {
+    const tile = new THREE.Group();
+    const glints: THREE.Mesh[] = [];
+
+    // Land spans: [0..960] (len 960, center 480) and [1220..1280] (len 60, center 1250)
+    const landSpans: readonly [number, number][] = [
+      [0, RIVER_BRIDGE_SPAN.startM],
+      [RIVER_BRIDGE_SPAN.endM, ROUTE_CYCLE_M]
+    ];
+    for (const [s, e] of landSpans) {
+      const len = e - s;
+      const cx = (s + e) * 0.5;
+
+      const gMesh = new THREE.Mesh(new THREE.PlaneGeometry(len, 240), grassMat);
+      gMesh.rotation.x = -Math.PI / 2;
+      gMesh.position.set(cx, ROAD_DATUM_Y - 0.06, -124.5);
+      gMesh.receiveShadow = true;
+      tile.add(gMesh);
+
+      const eMesh = new THREE.Mesh(new THREE.PlaneGeometry(len, 14.5), embankMat);
+      eMesh.rotation.x = -Math.PI / 2;
+      eMesh.position.set(cx, ROAD_DATUM_Y - 0.03, -12.8);
+      eMesh.receiveShadow = true;
+      tile.add(eMesh);
+    }
+
+    // Suburban & commercial residential access street ONLY where rooftops exist ([0..665] and [1220..1280])
+    const streetSpans: readonly [number, number][] = [
+      [0, 665],
+      [1220, ROUTE_CYCLE_M]
+    ];
+    for (const [s, e] of streetSpans) {
+      const len = e - s;
+      const sMesh = new THREE.Mesh(new THREE.PlaneGeometry(len, 5.2), streetMat);
+      sMesh.rotation.x = -Math.PI / 2;
+      sMesh.position.set((s + e) * 0.5, ROAD_DATUM_Y - 0.015, -22.2);
+      sMesh.receiveShadow = true;
+      tile.add(sMesh);
+    }
+
+    // Zone 3 Countryside Terraced Farm Fields [662..958m] (patchwork golden wheat, clover, plowed soil)
+    const fieldColors = [0x88a84e, 0xc9b458, 0x6f9446, 0xa89b52, 0x7da24a, 0x9c8252];
+    const stripW = 29.6;
+    for (let i = 0; i < 10; i++) {
+      const fx = 662 + i * stripW + stripW * 0.5;
+      // Near terrace
+      const matNear = new THREE.MeshStandardMaterial({
+        color: fieldColors[i % fieldColors.length],
+        roughness: 0.94,
+        metalness: 0.0
+      });
+      const nearPatch = new THREE.Mesh(new THREE.PlaneGeometry(stripW - 1.2, 46), matNear);
+      nearPatch.rotation.x = -Math.PI / 2;
+      nearPatch.position.set(fx, ROAD_DATUM_Y - 0.01, -43);
+      nearPatch.receiveShadow = true;
+      tile.add(nearPatch);
+
+      // Far hillside terrace
+      const matFar = new THREE.MeshStandardMaterial({
+        color: fieldColors[(i + 3) % fieldColors.length],
+        roughness: 0.95,
+        metalness: 0.0
+      });
+      const farPatch = new THREE.Mesh(new THREE.PlaneGeometry(stripW - 1.4, 80), matFar);
+      farPatch.rotation.x = -Math.PI / 2;
+      farPatch.position.set(fx, ROAD_DATUM_Y + 0.12, -108);
+      farPatch.receiveShadow = true;
+      tile.add(farPatch);
+    }
+
+    // Zone 4 Shimmering Blue River Surface [960..1220m]
+    const riverLen = RIVER_BRIDGE_SPAN.endM - RIVER_BRIDGE_SPAN.startM;
+    const riverCenter = (RIVER_BRIDGE_SPAN.startM + RIVER_BRIDGE_SPAN.endM) * 0.5;
+    const riverMesh = new THREE.Mesh(new THREE.PlaneGeometry(riverLen + 4, 232), riverMat);
+    riverMesh.rotation.x = -Math.PI / 2;
+    riverMesh.position.set(riverCenter, ROAD_DATUM_Y + 0.65, -126);
+    riverMesh.receiveShadow = true;
+    tile.add(riverMesh);
+
+    // Subtle sunlit river ripple/glint bands
+    for (let i = 0; i < 16; i++) {
+      const gx = RIVER_BRIDGE_SPAN.startM + 12 + (i * 15.8) % (riverLen - 24);
+      const gz = -22 - (i * 13.7) % 130;
+      const gW = 8 + (i % 4) * 3.5;
+      const glint = new THREE.Mesh(new THREE.PlaneGeometry(gW, 0.95), glintMat);
+      glint.rotation.x = -Math.PI / 2;
+      glint.position.set(gx, ROAD_DATUM_Y + 0.72, gz);
+      tile.add(glint);
+      glints.push(glint);
+    }
+
+    // Concrete riverbank abutment walls at 960m and 1220m
+    for (const ax of [RIVER_BRIDGE_SPAN.startM, RIVER_BRIDGE_SPAN.endM]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.2, 220), abutmentMat);
+      wall.position.set(ax, ROAD_DATUM_Y - 1.55, -118);
+      wall.receiveShadow = true;
+      tile.add(wall);
+    }
+
+    return { tile, glints };
+  };
+
+  const terrainTiles = [buildTerrainTile(), buildTerrainTile()];
+  for (const tt of terrainTiles) group.add(tt.tile);
+
+  // 2. Layered atmospheric distant mountain ridges (slow parallax)
   const nearRidge = buildMountainRidge(WORLD_RHYTHM.mountainZ + 36, 701, 0x6c8ca8, 1.55);
   const farRidge = buildMountainRidge(WORLD_RHYTHM.mountainZ - 10, 702, 0x85a4be, 2.15);
   group.add(nearRidge);
   group.add(farRidge);
 
-  // 3. Build all 5 micro-voxel building archetypes (6 meshes including terracotta + slate gable)
+  // 3. Build 8 micro-voxel building archetypes
   const terraData = makeGabledHouseGeometry("terracotta");
   const slateData = makeGabledHouseGeometry("slate");
   const modernData = makeModernTwoStoryGeometry();
@@ -726,88 +831,114 @@ export function buildSuburbs(scene: THREE.Scene): SuburbsSystem {
   const mintData = makeGabledHouseGeometry("mint");
   const brickData = makeBrickTownhouseGeometry();
 
-  const voxelMat = createVoxelMaterial({ roughness: 0.85, metalness: 0.04 });
-  const rng = createSeededRng(SECTION_SEED + 499);
+  const voxelMat = createVoxelMaterial({ roughness: 0.87, metalness: 0.04 });
 
-  const TILE_SPAN = 320.0;
-  const placements = {
-    terra: [] as BuildingPlacement[],
-    slate: [] as BuildingPlacement[],
-    modern: [] as BuildingPlacement[],
-    apt: [] as BuildingPlacement[],
-    shop: [] as BuildingPlacement[],
-    shed: [] as BuildingPlacement[],
-    mint: [] as BuildingPlacement[],
-    brick: [] as BuildingPlacement[]
+  // 4. Deterministic 1280m macro-route building layout — strictly obeys hasRooftopAt(x)!
+  const rng = createSeededRng(SECTION_SEED + 399);
+  const TILE_SPAN = ROUTE_CYCLE_M;
+
+  const placements: Record<
+    "terra" | "slate" | "modern" | "apt" | "shop" | "shed" | "mint" | "brick",
+    BuildingPlacement[]
+  > = {
+    terra: [],
+    slate: [],
+    modern: [],
+    apt: [],
+    shop: [],
+    shed: [],
+    mint: [],
+    brick: []
   };
 
-  // Row 1 (Hero Track 3 Rooftops at z = -28.0m): tightly packed, zero empty grass gaps!
-  const heroPool: (keyof typeof placements)[] = [
+  // Row 1 (Track 3 runnable rooftops at z ≈ -28m): ONLY where hasRooftopAt(x) is true!
+  const suburbHeroPool: (keyof typeof placements)[] = [
     "terra",
-    "brick",
     "modern",
     "mint",
-    "shop",
     "slate",
     "brick",
+    "terra",
     "shed",
-    "mint",
     "modern"
+  ];
+  const commercialHeroPool: (keyof typeof placements)[] = [
+    "shop",
+    "brick",
+    "modern",
+    "shop",
+    "brick",
+    "slate"
   ];
   let heroIdx = 0;
   for (let x = 4.0; x < TILE_SPAN - 4.0; x += 11.4) {
-    const key = heroPool[heroIdx % heroPool.length];
+    if (!hasRooftopAt(x)) continue;
+    // Leave clear setback right around the Zone 2 Gas Station (x=468m)
+    if (Math.abs(x - 468) < 13.5) continue;
+    const isCommercial = x >= 360 && x < 665;
+    const pool = isCommercial ? commercialHeroPool : suburbHeroPool;
+    const key = pool[heroIdx % pool.length];
     heroIdx++;
     placements[key].push({
       localX: x + (rng() - 0.5) * 1.1,
       y: ROAD_DATUM_Y - 0.04,
-      z: TRACKS.rooftop.z + (rng() - 0.5) * 1.6,
+      z: TRACKS.rooftop.z + (rng() - 0.5) * 1.4,
       rotY: (rng() - 0.5) * 0.06,
       scale: 0.96 + rng() * 0.08
     });
   }
 
-  // Row 2 (Mid-ground suburban tier at z = -43m .. -51m): includes Mid-Rise Apartments for skyline depth!
-  const midPool: (keyof typeof placements)[] = [
+  // Row 2 (Mid-ground tier at z = -44m .. -52m)
+  const suburbMidPool: (keyof typeof placements)[] = [
     "apt",
     "brick",
     "modern",
     "mint",
-    "apt",
     "slate",
-    "shop",
     "terra"
   ];
+  const commercialMidPool: (keyof typeof placements)[] = [
+    "apt",
+    "apt",
+    "brick",
+    "shop",
+    "modern",
+    "apt"
+  ];
   let midIdx = 0;
-  for (let x = 2.0; x < TILE_SPAN - 2.0; x += 13.0) {
-    const key = midPool[midIdx % midPool.length];
+  for (let x = 3.0; x < TILE_SPAN - 3.0; x += 13.5) {
+    if (!hasRooftopAt(x)) continue;
+    const isCommercial = x >= 360 && x < 665;
+    const pool = isCommercial ? commercialMidPool : suburbMidPool;
+    const key = pool[midIdx % pool.length];
     midIdx++;
     placements[key].push({
-      localX: x + (rng() - 0.5) * 2.2,
+      localX: x + (rng() - 0.5) * 2.0,
       y: ROAD_DATUM_Y - 0.04,
       z: -44.5 - rng() * 7.0,
-      rotY: (rng() - 0.5) * 0.14,
-      scale: 0.96 + rng() * 0.14
+      rotY: (rng() - 0.5) * 0.12,
+      scale: isCommercial ? 1.02 + rng() * 0.14 : 0.96 + rng() * 0.12
     });
   }
 
-  // Row 3 (Far suburban valley tier at z = -64m .. -80m)
-  const farPool: (keyof typeof placements)[] = ["apt", "brick", "mint", "slate", "modern", "apt", "terra", "shed"];
+  // Row 3 (Far valley tier at z = -64m .. -80m)
+  const farPool: (keyof typeof placements)[] = ["apt", "brick", "mint", "slate", "modern", "terra", "shed"];
   let farIdx = 0;
-  for (let x = 6.0; x < TILE_SPAN - 6.0; x += 15.5) {
+  for (let x = 6.0; x < TILE_SPAN - 6.0; x += 16.5) {
+    if (!hasRooftopAt(x)) continue;
     const key = farPool[farIdx % farPool.length];
     farIdx++;
     placements[key].push({
       localX: x + (rng() - 0.5) * 3.0,
       y: ROAD_DATUM_Y - 0.04,
-      z: -64.0 - rng() * 16.0,
-      rotY: (rng() - 0.5) * 0.2,
-      scale: 1.0 + rng() * 0.18
+      z: -64.0 - rng() * 15.0,
+      rotY: (rng() - 0.5) * 0.18,
+      scale: 1.0 + rng() * 0.16
     });
   }
 
   const createTiled = (geo: THREE.BufferGeometry, list: BuildingPlacement[]) => {
-    const mesh = new THREE.InstancedMesh(geo, voxelMat, list.length * 2);
+    const mesh = new THREE.InstancedMesh(geo, voxelMat, Math.max(1, list.length * 2));
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
@@ -829,17 +960,20 @@ export function buildSuburbs(scene: THREE.Scene): SuburbsSystem {
   const dummy = new THREE.Object3D();
   let lastTile = Number.NaN;
 
-  const update = (carX: number) => {
-    ground.position.x = carX;
-    embankment.position.x = carX;
-    sideStreet.position.x = carX;
+  const update = (carX: number, simTime = 0) => {
     // Slow parallax on distant mountains
     nearRidge.position.x = carX * 0.92;
     farRidge.position.x = carX * 0.96;
 
+    // Gentle shimmer on river sun-glints
+    glintMat.emissiveIntensity = 0.42 + 0.25 * Math.sin(simTime * 3.6);
+
     const baseTileX = Math.floor((carX - TILE_SPAN * 0.5) / TILE_SPAN) * TILE_SPAN;
     if (baseTileX === lastTile) return;
     lastTile = baseTileX;
+
+    terrainTiles[0].tile.position.x = baseTileX;
+    terrainTiles[1].tile.position.x = baseTileX + TILE_SPAN;
 
     for (const batch of batches) {
       let idx = 0;
@@ -857,7 +991,7 @@ export function buildSuburbs(scene: THREE.Scene): SuburbsSystem {
     }
   };
 
-  update(0);
+  update(0, 0);
 
   return {
     group,

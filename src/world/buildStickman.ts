@@ -243,6 +243,18 @@ export function buildStickman(scene: THREE.Scene): StickmanRig {
       rightUpperArm.rotation.x = -1.1;
       leftUpperArm.rotation.z = 1.85;
       rightUpperArm.rotation.z = -1.25;
+    } else if (anim === "wipeout") {
+      // Wild flailing tumble limbs when falling off an ended wire or roof gap
+      const flail = Math.sin(t * 24.0);
+      torso.rotation.z = -0.45 + flail * 0.4;
+      leftUpperLeg.rotation.z = 1.25 * flail;
+      leftLowerLeg.rotation.z = -0.85;
+      rightUpperLeg.rotation.z = -1.25 * flail;
+      rightLowerLeg.rotation.z = -0.75;
+      leftUpperArm.rotation.z = 2.3 + flail * 0.5;
+      leftLowerArm.rotation.z = 0.4;
+      rightUpperArm.rotation.z = 2.3 - flail * 0.5;
+      rightLowerArm.rotation.z = 0.4;
     } else if (anim === "dive") {
       hips.position.y = 0.95;
       torso.rotation.z = -0.82;

@@ -6,18 +6,24 @@ import {
   createSeededRng,
   getPowerlineY
 } from "../layout/suburbanLayout";
+import {
+  getWireActiveSegmentsInRange,
+  getWireEndpointsInRange,
+  hasPowerlineAt
+} from "../layout/routeZones";
 import { VoxelGrid, jitterColor } from "../voxels/VoxelGrid";
 import { buildGreedyVoxelMesh, createVoxelMaterial, type VoxelMeshStats } from "../voxels/greedyMesher";
 
 export interface PowerlineAssetSummary {
   readonly utilityPole: VoxelMeshStats & { instances: number };
+  readonly terminalPylon: VoxelMeshStats & { instances: number };
   readonly latticeTower: VoxelMeshStats & { instances: number };
 }
 
 export interface PowerlineSystem {
   readonly group: THREE.Group;
   readonly stats: PowerlineAssetSummary;
-  update(carX: number): void;
+  update(carX: number, simTime?: number): void;
 }
 
 /**
@@ -212,27 +218,105 @@ function makeCatenarySpanGeometry(spanM: number, sagM: number, radiusM: number):
   return new THREE.TubeGeometry(curve, segs, radiusM, 5, false);
 }
 
+/**
+ * Micro-voxel Red-and-White Striped Terminal Pylon (voxelSize = 0.12m, height = 8.8m)
+ * Marks every wire-gap start/end with high-contrast red/white hazard bands, heavy dead-end
+ * strain crossarms, anchor brace, and a high-visibility amber/red top warning beacon.
+ */
+function makeTerminalPylonGeometry() {
+  const rng = createSeededRng(SECTION_SEED + 209);
+  const g = new VoxelGrid(26, 74, 26);
+  const cx = 13;
+  const cz = 13;
+
+  // Heavy concrete pedestal base
+  g.fillBox(cx - 4, 0, cz - 4, cx + 5, 5, cz + 5, 0x99958d, rng, 0.04);
+  g.fillBox(cx - 3, 5, cz - 3, cx + 4, 8, cz + 4, 0xb2aea6, rng, 0.03);
+
+  // Red-and-white hazard striped heavy steel mast (high visibility from 60m away!)
+  for (let y = 8; y < 68; y++) {
+    const band = Math.floor((y - 8) / 6) % 2;
+    const col = band === 0 ? 0xe63b2e : 0xf4f6f4;
+    const r = y < 26 ? 2 : 1;
+    g.fillBox(cx - r, y, cz - r, cx + r + 1, y + 1, cz + r + 1, col, rng, 0.02);
+  }
+
+  // Heavy steel dead-end crossarms at wire attachment heights (y=44 -> 5.28m, y=55 -> 6.60m)
+  for (const cy of [44, 55]) {
+    g.fillBox(cx - 2, cy, cz - 10, cx + 3, cy + 3, cz + 11, 0x3b424a, rng, 0.04);
+    g.fillBox(cx - 1, cy + 1, cz - 10, cx + 2, cy + 2, cz + 11, 0xe63b2e);
+    g.fillLine(cx, cy - 7, cz, cx, cy, cz - 8, 0x4b535c, 0);
+    g.fillLine(cx, cy - 7, cz, cx, cy, cz + 8, 0x4b535c, 0);
+
+    // Oversized red-ceramic dead-end strain insulators
+    for (const iz of [cz - 9, cz - 3, cz + 3, cz + 9]) {
+      g.fillBox(cx - 1, cy + 3, iz - 1, cx + 2, cy + 6, iz + 2, 0xd83a2c);
+      g.set(cx, cy + 6, iz, 0xf6f7f5);
+    }
+  }
+
+  // Diagonal guy-strut anchor on roadward/back side
+  g.fillLine(cx, 8, cz - 8, cx, 42, cz - 1, 0x525a64, 0);
+  g.fillLine(cx, 8, cz + 8, cx, 42, cz + 1, 0x525a64, 0);
+
+  // Warning sign board mounted at mid-height (amber-yellow diamond)
+  g.fillBox(cx - 3, 28, cz + 2, cx + 4, 35, cz + 4, 0xf5b726);
+  g.fillBox(cx - 2, 29, cz + 3, cx + 3, 34, cz + 4, 0x22262c);
+  g.fillBox(cx - 1, 30, cz + 3, cx + 2, 33, cz + 4, 0xf5b726);
+
+  // Top beacon housing
+  g.fillBox(cx - 2, 68, cz - 2, cx + 3, 71, cz + 3, 0x2c323a);
+  g.fillBox(cx - 1, 71, cz - 1, cx + 2, 74, cz + 2, 0xff5a2a);
+
+  return buildGreedyVoxelMesh(g, { voxelSize: 0.12, origin: [cx, 0, cz] });
+}
+
 export function buildPowerlines(scene: THREE.Scene): PowerlineSystem {
   const group = new THREE.Group();
   group.name = "MicroVoxelPowerlines";
   scene.add(group);
 
   const poleData = makeUtilityPoleGeometry();
+  const pylonData = makeTerminalPylonGeometry();
   const towerData = makeLatticeTowerGeometry();
 
   const poleMat = createVoxelMaterial({ roughness: 0.86, metalness: 0.08 });
+  const pylonMat = createVoxelMaterial({ roughness: 0.65, metalness: 0.12 });
   const towerMat = createVoxelMaterial({ roughness: 0.62, metalness: 0.10 });
 
-  // 1. Roadside Concrete Utility Poles along TRACKS.powerline
+  // 1. Roadside Concrete Utility Poles along active TRACKS.powerline segments
   const poleSpacing = WORLD_RHYTHM.utilityPoleSpacingM;
-  const poleCount = Math.ceil((WORLD_RHYTHM.visibleHalfSpanX * 2) / poleSpacing) + 4;
-  const poleMesh = new THREE.InstancedMesh(poleData.geometry, poleMat, poleCount);
+  const maxPoles = 28;
+  const poleMesh = new THREE.InstancedMesh(poleData.geometry, poleMat, maxPoles);
   poleMesh.castShadow = true;
   poleMesh.receiveShadow = true;
   poleMesh.frustumCulled = false;
   group.add(poleMesh);
 
-  // 2. Hero Steel Lattice Transmission Towers at z = -18.5m
+  // 1b. Red-and-White Terminal Pylons + glowing warning beacons at wire gap endpoints
+  const maxPylons = 10;
+  const pylonMesh = new THREE.InstancedMesh(pylonData.geometry, pylonMat, maxPylons);
+  pylonMesh.castShadow = true;
+  pylonMesh.receiveShadow = true;
+  pylonMesh.frustumCulled = false;
+  group.add(pylonMesh);
+
+  const beaconMat = new THREE.MeshStandardMaterial({
+    color: 0xff4526,
+    emissive: 0xff6220,
+    emissiveIntensity: 2.2,
+    roughness: 0.25,
+    metalness: 0.1
+  });
+  const beaconMesh = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.32, 10, 8),
+    beaconMat,
+    maxPylons
+  );
+  beaconMesh.frustumCulled = false;
+  group.add(beaconMesh);
+
+  // 2. Hero Steel Lattice Transmission Towers at z = -18.5m (active zones only)
   const towerSpacing = WORLD_RHYTHM.latticeTowerSpacingM;
   const towerCount = Math.ceil((WORLD_RHYTHM.visibleHalfSpanX * 2) / towerSpacing) + 4;
   const towerMesh = new THREE.InstancedMesh(towerData.geometry, towerMat, towerCount);
@@ -241,14 +325,13 @@ export function buildPowerlines(scene: THREE.Scene): PowerlineSystem {
   towerMesh.frustumCulled = false;
   group.add(towerMesh);
 
-  // 3. Crisp Dark Catenary Cables (3 roadside wires + 6 high-voltage tower wires)
+  // 3. Crisp Dark Catenary Cables (4 roadside wires + 6 high-voltage tower wires)
   const wireMat = new THREE.MeshStandardMaterial({
     color: 0x1e242c,
     roughness: 0.72,
     metalness: 0.35
   });
 
-  // Roadside wires aligned exactly with getPowerlineY(worldX) on TRACKS.powerline
   const roadWireGeo = makeCatenarySpanGeometry(poleSpacing, WORLD_RHYTHM.powerlineSagM, 0.032);
   const roadWireOffsets: readonly [number, number][] = [
     [0.0, 0.0], // Main runnable Track 2 wire
@@ -256,15 +339,15 @@ export function buildPowerlines(scene: THREE.Scene): PowerlineSystem {
     [1.32, -0.95],
     [1.32, 0.95]
   ];
+  const maxRoadWireSpans = 32;
   const roadWireMesh = new THREE.InstancedMesh(
     roadWireGeo,
     wireMat,
-    poleCount * roadWireOffsets.length
+    maxRoadWireSpans * roadWireOffsets.length
   );
   roadWireMesh.frustumCulled = false;
   group.add(roadWireMesh);
 
-  // High-voltage transmission cables sweeping between steel lattice tower cross-arms
   const hvWireGeo = makeCatenarySpanGeometry(towerSpacing, 1.85, 0.036);
   const hvWireOffsets: readonly [number, number][] = [
     [8.5, -2.56],
@@ -282,59 +365,134 @@ export function buildPowerlines(scene: THREE.Scene): PowerlineSystem {
   hvWireMesh.frustumCulled = false;
   group.add(hvWireMesh);
 
-  // Sanity reference to getPowerlineY so layout stays coupled
   const baseWireY = getPowerlineY(0);
-
   const dummy = new THREE.Object3D();
+  const hideInstance = (mesh: THREE.InstancedMesh, idx: number) => {
+    dummy.position.set(0, -100, 0);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(0, 0, 0);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(idx, dummy.matrix);
+  };
 
-  const update = (carX: number) => {
-    const startPole = Math.floor((carX - WORLD_RHYTHM.visibleHalfSpanX) / poleSpacing) * poleSpacing;
+  const update = (carX: number, simTime = 0) => {
+    const minX = carX - WORLD_RHYTHM.visibleHalfSpanX - 36;
+    const maxX = carX + WORLD_RHYTHM.visibleHalfSpanX + 36;
+
+    // Pulse terminal warning beacons
+    beaconMat.emissiveIntensity = 1.6 + 1.2 * Math.sin(simTime * 7.5);
+
+    // 1. Active wire spans & intermediate utility poles (ZERO wires inside gaps!)
+    const activeSegments = getWireActiveSegmentsInRange(minX, maxX);
+    let poleIdx = 0;
     let rwIdx = 0;
-    for (let i = 0; i < poleCount; i++) {
-      const px = startPole + i * poleSpacing;
-      dummy.position.set(px, 0, TRACKS.powerline.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      poleMesh.setMatrixAt(i, dummy.matrix);
+    const maxRw = maxRoadWireSpans * roadWireOffsets.length;
 
-      for (const [dy, dz] of roadWireOffsets) {
-        dummy.position.set(px, baseWireY + dy, TRACKS.powerline.z + dz);
-        dummy.updateMatrix();
-        roadWireMesh.setMatrixAt(rwIdx++, dummy.matrix);
+    for (const seg of activeSegments) {
+      const segLen = seg.endX - seg.startX;
+      const numSpans = Math.max(1, Math.round(segLen / poleSpacing));
+      const spanLen = segLen / numSpans;
+
+      for (let k = 0; k < numSpans; k++) {
+        const x0 = seg.startX + k * spanLen;
+        const x1 = x0 + spanLen;
+        if (x1 < minX || x0 > maxX) continue;
+
+        // Intermediate concrete poles (endpoints get Red-White Terminal Pylons instead)
+        if (k > 0 && poleIdx < maxPoles) {
+          dummy.position.set(x0, 0, TRACKS.powerline.z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          poleMesh.setMatrixAt(poleIdx++, dummy.matrix);
+        }
+
+        // Exact catenary wire span stretched cleanly from x0 to x1
+        const scaleX = spanLen / poleSpacing;
+        for (const [dy, dz] of roadWireOffsets) {
+          if (rwIdx >= maxRw) break;
+          dummy.position.set(x0, baseWireY + dy, TRACKS.powerline.z + dz);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(scaleX, 1, 1);
+          dummy.updateMatrix();
+          roadWireMesh.setMatrixAt(rwIdx++, dummy.matrix);
+        }
       }
     }
+    while (poleIdx < maxPoles) hideInstance(poleMesh, poleIdx++);
+    while (rwIdx < maxRw) hideInstance(roadWireMesh, rwIdx++);
     poleMesh.instanceMatrix.needsUpdate = true;
     roadWireMesh.instanceMatrix.needsUpdate = true;
 
-    // Offset towers so a hero tower stands prominently in frame at t=0.80..1.60s and t=3.20..4.00s
-    const startTower =
-      Math.floor((carX - WORLD_RHYTHM.visibleHalfSpanX) / towerSpacing) * towerSpacing + 14.0;
-    let hvIdx = 0;
-    for (let i = 0; i < towerCount; i++) {
-      const tx = startTower + i * towerSpacing;
-      dummy.position.set(tx, 0, WORLD_RHYTHM.latticeTowerZ);
+    // 1b. Red-and-White Terminal Pylons + top warning beacons at exact wire endpoints
+    const endpoints = getWireEndpointsInRange(minX, maxX);
+    let pylonIdx = 0;
+    for (const ep of endpoints) {
+      if (pylonIdx >= maxPylons) break;
+      dummy.position.set(ep.x, 0, TRACKS.powerline.z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      towerMesh.setMatrixAt(i, dummy.matrix);
+      pylonMesh.setMatrixAt(pylonIdx, dummy.matrix);
 
-      for (const [yH, dz] of hvWireOffsets) {
-        dummy.position.set(tx, yH, WORLD_RHYTHM.latticeTowerZ + dz);
+      dummy.position.set(ep.x, 8.95, TRACKS.powerline.z);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      beaconMesh.setMatrixAt(pylonIdx, dummy.matrix);
+      pylonIdx++;
+    }
+    while (pylonIdx < maxPylons) {
+      hideInstance(pylonMesh, pylonIdx);
+      hideInstance(beaconMesh, pylonIdx);
+      pylonIdx++;
+    }
+    pylonMesh.instanceMatrix.needsUpdate = true;
+    beaconMesh.instanceMatrix.needsUpdate = true;
+
+    // 2. Distant Steel Lattice Transmission Towers & HV cables (strictly obey hasPowerlineAt)
+    const startTower =
+      Math.floor((carX - WORLD_RHYTHM.visibleHalfSpanX) / towerSpacing) * towerSpacing + 14.0;
+    let hvIdx = 0;
+    const maxHv = towerCount * hvWireOffsets.length;
+    for (let i = 0; i < towerCount; i++) {
+      const tx = startTower + i * towerSpacing;
+      const towerActive = hasPowerlineAt(tx);
+      if (towerActive) {
+        dummy.position.set(tx, 0, WORLD_RHYTHM.latticeTowerZ);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        hvWireMesh.setMatrixAt(hvIdx++, dummy.matrix);
+        towerMesh.setMatrixAt(i, dummy.matrix);
+      } else {
+        hideInstance(towerMesh, i);
+      }
+
+      const hvSpanActive =
+        towerActive && hasPowerlineAt(tx + towerSpacing) && hasPowerlineAt(tx + towerSpacing * 0.5);
+      for (const [yH, dz] of hvWireOffsets) {
+        if (hvSpanActive) {
+          dummy.position.set(tx, yH, WORLD_RHYTHM.latticeTowerZ + dz);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          hvWireMesh.setMatrixAt(hvIdx++, dummy.matrix);
+        } else {
+          hideInstance(hvWireMesh, hvIdx++);
+        }
       }
     }
+    while (hvIdx < maxHv) hideInstance(hvWireMesh, hvIdx++);
     towerMesh.instanceMatrix.needsUpdate = true;
     hvWireMesh.instanceMatrix.needsUpdate = true;
   };
 
-  update(0);
+  update(0, 0);
 
   return {
     group,
     stats: {
-      utilityPole: { ...poleData.stats, instances: poleCount },
+      utilityPole: { ...poleData.stats, instances: maxPoles },
+      terminalPylon: { ...pylonData.stats, instances: maxPylons },
       latticeTower: { ...towerData.stats, instances: towerCount }
     },
     update

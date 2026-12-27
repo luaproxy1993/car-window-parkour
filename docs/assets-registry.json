@@ -108,7 +108,7 @@
           "instances": 10
         }
       },
-      "modifications": "Galvanized steel lattice transmission towers with 3D X-bracing, ceramic insulators & red/white aviation bands (0.16m, 10 instances); concrete utility poles with transformer drums & streetlamps (0.12m, 16 instances)"
+      "modifications": "Zone-aware concrete utility poles, steel lattice transmission towers, exact-fit catenary cables obeying powerline gaps (real empty sky during wire breaks), and Red-and-White Striped Terminal Pylons with pulsing top warning beacons."
     },
     {
       "id": "mv-suburban-architecture",
@@ -280,7 +280,7 @@
       "author": "Grok Bot (Pure-Code Micro-Voxel Engine)",
       "licence": "MIT",
       "seed": 19930407,
-      "modifications": "5 new distinct high-detail micro-voxel landmarks: Pedestrian Overpass Footbridge, Roadside Gas Station (teal/orange canopy + totem), Tall Roadside Billboards (2 colorways), Hillside Water Tower & Red-White Radio Mast, and Distant Yellow Construction Crane."
+      "modifications": "Sparse 1280m macro-route landmarks (each major landmark at most once per 1280m: 1 yellow crane, 1 overpass, 1 gas station, 1 water tower, 1 radio mast) + Zone 3 Countryside Agricultural Greenhouses, Red-and-Cream Farm Silos, Spinning Wind Turbines + Zone 4 Steel Warren Truss River Bridge & Concrete Piers."
     },
     {
       "id": "thps-combo-system",
@@ -291,6 +291,16 @@
       "author": "Grok Bot",
       "licence": "MIT",
       "modifications": "High-forgiveness THPS-style 4-button + 4-way combo engine (250ms input buffer, 1.4s grace window, 1.8s manual bridge, 250ms revert hop, magnetic grind snap onto wires/rails/rooftops/truck & bus roofs, Special meter 0-100%, 3D trick poses in buildStickman.ts, 3D sparks/rings/trails in buildTrickVfx.ts, multi-touch + keyboard ControlDeck.ts)."
+    },
+    {
+      "id": "route-zones-1280m",
+      "path": "src/layout/routeZones.ts",
+      "role": "multi-zone-route-and-track-gaps",
+      "shippedInBuild": true,
+      "source": "procedural-gameplay-code",
+      "author": "Grok Bot",
+      "licence": "MIT",
+      "modifications": "1280m deterministic 4-zone macro-route (SUBURBS, COMMERCIAL, COUNTRYSIDE, RIVER BRIDGE) driving powerline gaps (210-295m, 450-560m, 900-1210m), rooftop gaps (665-1220m), lookahead hazard warnings, red-white terminal pylons, and wipeout stakes."
     }
   ]
 }

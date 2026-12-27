@@ -5,6 +5,14 @@ import {
   type AutopilotPose,
   type TrackId
 } from "../layout/suburbanLayout";
+import {
+  getTrackGapWarning,
+  getZoneAt,
+  hasPowerlineAt,
+  hasRooftopAt,
+  hasTrackSurfaceAt,
+  type ZoneId
+} from "../layout/routeZones";
 import type { TallVehicleHit } from "../world/buildTraffic";
 
 export type InputDir = "neutral" | "up" | "down" | "left" | "right";
@@ -27,9 +35,11 @@ export type TrickAnim =
   | "manual"
   | "grab"
   | "special"
-  | "tuck_roll";
+  | "tuck_roll"
+  | "wipeout";
 
 export type SparkKind = "none" | "electric" | "fire" | "gold";
+export type TrackPillState = "active" | "warning" | "gap";
 
 export interface StickmanPose extends AutopilotPose {
   readonly trickAnim: TrickAnim;
@@ -61,6 +71,21 @@ export interface ComboHudSnapshot {
   readonly bankedBanner: { text: string; points: number; alpha: number } | null;
   readonly nearbyVehicleLabel: string | null;
   readonly trackLabel: string;
+  // Stage 4: Multi-Zone Route, Track-Gap Warnings & Wipeout
+  readonly zoneId: ZoneId;
+  readonly zoneLabel: string;
+  readonly zoneColor: string;
+  readonly distanceM: number;
+  readonly trackStatus: {
+    readonly powerline: TrackPillState;
+    readonly rooftop: TrackPillState;
+    readonly guardrail: TrackPillState;
+  };
+  readonly hazardBanner: { text: string; metersLeft: number; urgent: boolean } | null;
+  readonly wipedOut: boolean;
+  readonly wipeoutReason: string | null;
+  readonly wipeoutFlashAlpha: number;
+  readonly comboLostOnWipeout: boolean;
 }
 
 export interface ComboEngine {
@@ -72,6 +97,7 @@ export interface ComboEngine {
   fromAutopilot(pose: AutopilotPose, nearbyVehicle: TallVehicleHit | null): StickmanPose;
   getHud(): ComboHudSnapshot;
   getFovKick(): number;
+  isWipedOut(): boolean;
   reset(): void;
 }
 
@@ -81,6 +107,8 @@ const INPUT_BUFFER_S = 0.25;
 const COMBO_GRACE_S = 1.4;
 const MANUAL_WINDOW_S = 1.8;
 const REVERT_WINDOW_S = 0.25;
+const COYOTE_WINDOW_S = 0.28; // Fair 280ms coyote window off the end of a wire or roof!
+const HAZARD_BANNER_DIST_M = 58.0;
 
 export function createComboEngine(): ComboEngine {
   let track: TrackId = "powerline";
@@ -104,6 +132,7 @@ export function createComboEngine(): ComboEngine {
   let justLandedTimer = 0;
   let graceTimer = 0;
   let tuckRollTimer = 0;
+  let coyoteTimer = COYOTE_WINDOW_S;
 
   let trickAnim: TrickAnim = "run";
   let trickTimer = 0;
@@ -118,6 +147,15 @@ export function createComboEngine(): ComboEngine {
 
   let burstCount = 0;
   let burstColor = 0xffd15c;
+
+  // Wipeout & route telemetry state
+  let wipedOut = false;
+  let wipeoutTimer = 0;
+  let wipeoutReason: string | null = null;
+  let wipeoutFlashAlpha = 0;
+  let comboLostOnWipeout = false;
+  let lastWorldX = 0;
+  let frozenDistanceM = 0;
 
   // Input state & 250ms buffers
   let heldDir: InputDir = "neutral";
@@ -186,7 +224,40 @@ export function createComboEngine(): ComboEngine {
     graceTimer = 0;
   };
 
+  const triggerWipeout = (reasonTrack: TrackId, carX: number) => {
+    if (wipedOut) return;
+    wipedOut = true;
+    wipeoutTimer = 0;
+    wipeoutFlashAlpha = 1.0;
+    frozenDistanceM = Math.max(0, Math.floor(carX));
+    wipeoutReason =
+      reasonTrack === "powerline" ? "WIRE ENDED — FELL OFF!" : "ROOF GAP — FELL OFF!";
+    comboLostOnWipeout = multiplier > 0 && basePoints > 0;
+
+    // Shatter unbanked combo!
+    activeTricks = [];
+    basePoints = 0;
+    multiplier = 0;
+    graceTimer = 0;
+    manualTimer = 0;
+    bankedBanner = null;
+
+    // Dramatic fall & camera jolt
+    grounded = false;
+    grinding = false;
+    lockedVehicle = null;
+    vehicleLockTimer = 0;
+    vy = Math.min(vy, -3.5);
+    fovKick = -2.8;
+    trickAnim = "wipeout";
+    trickTimer = 0;
+    trickDuration = 1.2;
+    burstCount++;
+    burstColor = 0xff4433;
+  };
+
   const shiftTrack = (delta: 1 | -1) => {
+    if (wipedOut) return;
     const idx = TRACK_ORDER.indexOf(track);
     const nextIdx = Math.max(0, Math.min(TRACK_ORDER.length - 1, idx + delta));
     if (nextIdx !== idx) {
@@ -194,8 +265,8 @@ export function createComboEngine(): ComboEngine {
       targetZ = TRACKS[track].z;
       lockedVehicle = null;
       vehicleLockTimer = 0;
+      coyoteTimer = COYOTE_WINDOW_S;
       if (grounded) {
-        // Auto-vault smoothly when switching depth track on ground
         grounded = false;
         grinding = false;
         manualTimer = 0;
@@ -209,6 +280,7 @@ export function createComboEngine(): ComboEngine {
 
   const triggerJump = (worldX: number, nearbyVehicle: TallVehicleHit | null) => {
     buffers.jump = 0;
+    if (wipedOut) return;
     const wasRevert = justLandedTimer > 0 && multiplier > 0;
 
     // Bonus tall-vehicle roof vault if near a truck or coach bus!
@@ -244,7 +316,7 @@ export function createComboEngine(): ComboEngine {
       if (wasRevert) {
         addTrick("REVERT HOP", 250, 1, 12, 0x6ef7b2);
       } else {
-        addTrick("OLLIE VAULT", 150, multiplier === 0 ? 1 : 1, 8, 0x9ce8ff);
+        addTrick("OLLIE VAULT", 150, 1, 8, 0x9ce8ff);
       }
       justLandedTimer = 0;
       return;
@@ -264,6 +336,7 @@ export function createComboEngine(): ComboEngine {
 
   const triggerGrind = (worldX: number, nearbyVehicle: TallVehicleHit | null) => {
     buffers.grind = 0;
+    if (wipedOut) return;
 
     // 1. Priority generous magnet snap onto passing Box Truck or Coach Bus roof!
     if (nearbyVehicle) {
@@ -278,6 +351,7 @@ export function createComboEngine(): ComboEngine {
       grindKind = "vehicle";
       manualTimer = 0;
       airJumpUsed = false;
+      coyoteTimer = COYOTE_WINDOW_S;
       trickAnim = "grind_vehicle";
       trickTimer = 0;
       trickDuration = 0.9;
@@ -285,10 +359,11 @@ export function createComboEngine(): ComboEngine {
       return;
     }
 
-    // 2. Magnetic snap onto nearest of the 3 tracks (Powerline, Guardrail, Rooftop)
-    let bestTrack: TrackId = track;
+    // 2. Magnetic snap ONLY onto valid active tracks at worldX (never snap onto an empty wire/roof gap!)
+    let bestTrack: TrackId = "guardrail";
     let bestScore = Infinity;
     for (const tr of TRACK_ORDER) {
+      if (!hasTrackSurfaceAt(worldX, tr)) continue;
       const sy = getSurfaceY(tr, worldX);
       const dz = Math.abs(TRACKS[tr].z - z);
       const dy = Math.abs(sy - y);
@@ -309,6 +384,7 @@ export function createComboEngine(): ComboEngine {
     airJumpUsed = false;
     lockedVehicle = null;
     vehicleLockTimer = 0;
+    coyoteTimer = COYOTE_WINDOW_S;
 
     if (track === "powerline") {
       grindKind = "wire";
@@ -329,10 +405,10 @@ export function createComboEngine(): ComboEngine {
 
   const triggerFlip = () => {
     buffers.flip = 0;
+    if (wipedOut) return;
     const dir = getDir();
 
     if (!grounded && !grinding) {
-      // Mid-air directional flip trick + tiny hang-time pop so players can chain effortlessly
       vy = Math.max(vy, 3.8);
       trickTimer = 0;
       trickDuration = 0.52;
@@ -355,7 +431,6 @@ export function createComboEngine(): ComboEngine {
       return;
     }
 
-    // Grounded / rail / roof: trigger MANUAL / SLIDE combo bridge (1.8s balance window)
     grinding = false;
     manualTimer = MANUAL_WINDOW_S;
     trickAnim = "manual";
@@ -366,8 +441,8 @@ export function createComboEngine(): ComboEngine {
 
   const triggerStyle = (nearbyVehicle: TallVehicleHit | null) => {
     buffers.style = 0;
+    if (wipedOut) return;
 
-    // 1. SPECIAL COMBO when meter is full!
     if (specialMeter >= 100) {
       specialMeter = 0;
       activeSpecialTimer = 0.95;
@@ -394,7 +469,6 @@ export function createComboEngine(): ComboEngine {
       return;
     }
 
-    // 2. Mid-air Scarf Grab start
     if (!grounded && !grinding) {
       trickAnim = "grab";
       trickTimer = 0;
@@ -403,7 +477,6 @@ export function createComboEngine(): ComboEngine {
       return;
     }
 
-    // 3. Ground stylish pose bridge
     manualTimer = Math.max(manualTimer, 1.2);
     trickAnim = "manual";
     trickTimer = 0;
@@ -429,6 +502,7 @@ export function createComboEngine(): ComboEngine {
   };
 
   const tapDirection = (dir: Exclude<InputDir, "neutral">) => {
+    if (wipedOut) return;
     lastTappedDir = dir;
     lastTappedDirTimer = 0.22;
 
@@ -437,7 +511,6 @@ export function createComboEngine(): ComboEngine {
     } else if (dir === "down") {
       shiftTrack(-1);
     } else if (dir === "left" || dir === "right") {
-      // While grinding, tapping left/right swaps grind styles for instant extra points!
       if (grinding) {
         grindStyleIdx = (grindStyleIdx + 1) % 3;
         const styleNames = ["WIRE SURF", "50-50 RAIL", "SPARK SKIM"];
@@ -455,61 +528,96 @@ export function createComboEngine(): ComboEngine {
     nearbyVehicle: TallVehicleHit | null
   ): StickmanPose => {
     const clampedDt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    lastWorldX = carX + xOffset;
+
+    // Dramatic Wipeout tumble fall animation
+    if (wipedOut) {
+      wipeoutTimer += clampedDt;
+      wipeoutFlashAlpha = Math.max(0, wipeoutFlashAlpha - clampedDt * 2.1);
+      fovKick = Math.min(0, fovKick + clampedDt * 4.5);
+      vy += GRAVITY * 1.15 * clampedDt;
+      y = Math.max(-7.5, y + vy * clampedDt);
+      spinPitch += clampedDt * 13.5;
+      spinRoll += clampedDt * 9.8;
+      spinYaw += clampedDt * 7.2;
+
+      return {
+        worldX: carX + xOffset,
+        xOffset,
+        y,
+        z,
+        track,
+        action: "dive",
+        airborne: true,
+        phase: Math.min(1, wipeoutTimer / 0.9),
+        trickAnim: "wipeout",
+        trickPhase: Math.min(1, wipeoutTimer / 0.9),
+        spinPitch,
+        spinRoll,
+        spinYaw,
+        sparkKind: "none",
+        auraIntensity: 0,
+        auraColor: 0xff4433,
+        burstCount,
+        burstColor,
+        onVehicleRoof: false
+      };
+    }
+
     nearbyVehicleLabel = nearbyVehicle
       ? nearbyVehicle.kind === "coachBus"
         ? "BUS ROOF READY [J / SPACE]"
         : "TRUCK ROOF READY [J / SPACE]"
       : null;
 
-    // Micro hit-stop on Special trigger (keeps world moving slightly, freezes pose briefly for punch)
     if (hitStopTimer > 0) {
       hitStopTimer = Math.max(0, hitStopTimer - clampedDt);
     }
     const grabSlowMo = trickAnim === "grab" && heldButtons.has("style") && !grounded ? 0.78 : 1.0;
     const dt = hitStopTimer > 0 ? clampedDt * 0.15 : clampedDt * grabSlowMo;
 
-    // Decay timers & FOV kick
-    fovKick = Math.max(0, fovKick - clampedDt * 6.5);
+    // Decay input buffers
+    for (const k of ["jump", "grind", "flip", "style"] as const) {
+      if (buffers[k] > 0) buffers[k] = Math.max(0, buffers[k] - clampedDt);
+    }
     if (lastTappedDirTimer > 0) lastTappedDirTimer = Math.max(0, lastTappedDirTimer - clampedDt);
     if (justLandedTimer > 0) justLandedTimer = Math.max(0, justLandedTimer - clampedDt);
-    if (activeSpecialTimer > 0) activeSpecialTimer = Math.max(0, activeSpecialTimer - clampedDt);
     if (tuckRollTimer > 0) tuckRollTimer = Math.max(0, tuckRollTimer - clampedDt);
+    if (activeSpecialTimer > 0) activeSpecialTimer = Math.max(0, activeSpecialTimer - clampedDt);
+    if (fovKick > 0) fovKick = Math.max(0, fovKick - clampedDt * 4.5);
+    if (fovKick < 0) fovKick = Math.min(0, fovKick + clampedDt * 4.5);
     if (bankedBanner) {
       bankedBanner.timer -= clampedDt;
       if (bankedBanner.timer <= 0) bankedBanner = null;
     }
 
-    for (const k of ["jump", "grind", "flip", "style"] as const) {
-      if (buffers[k] > 0) buffers[k] = Math.max(0, buffers[k] - clampedDt);
-    }
-
-    // Horizontal screen-space drift gently centers back unless left/right held
-    if (heldDir === "left") targetXOffset = -1.25;
-    else if (heldDir === "right") targetXOffset = 0.95;
-    else targetXOffset += (-0.25 - targetXOffset) * Math.min(1, clampedDt * 1.4);
-    xOffset += (targetXOffset - xOffset) * Math.min(1, clampedDt * 6.0);
+    // Horizontal lean/offset inside window frame
+    if (heldDir === "left") targetXOffset = -1.1;
+    else if (heldDir === "right") targetXOffset = 0.85;
+    else targetXOffset += (-0.3 - targetXOffset) * Math.min(1, clampedDt * 2.5);
+    xOffset += (targetXOffset - xOffset) * Math.min(1, clampedDt * 7.5);
 
     const worldX = carX + xOffset;
+    lastWorldX = worldX;
 
-    // Process buffered inputs (high-forgiveness THPS feel!)
+    // Consume buffered action buttons
     if (buffers.style > 0) triggerStyle(nearbyVehicle);
     if (buffers.grind > 0) triggerGrind(worldX, nearbyVehicle);
     if (buffers.jump > 0) triggerJump(worldX, nearbyVehicle);
     if (buffers.flip > 0) triggerFlip();
 
-    // Continuous Scarf Grab hold bonus in mid-air
-    if (!grounded && !grinding && heldButtons.has("style") && activeSpecialTimer <= 0) {
-      trickAnim = "grab";
-      grabPointsAccum += 420 * clampedDt;
-      if (grabPointsAccum >= 50) {
+    // Hold STYLE in mid-air for continuous Scarf Grab bonus points
+    if (trickAnim === "grab" && heldButtons.has("style") && !grounded) {
+      grabPointsAccum += 260 * clampedDt;
+      if (grabPointsAccum >= 30) {
         basePoints += Math.floor(grabPointsAccum);
-        grabPointsAccum %= 50;
-        specialMeter = Math.min(100, specialMeter + 2.5);
-        graceTimer = COMBO_GRACE_S;
+        grabPointsAccum %= 30;
+        specialMeter = Math.min(100, specialMeter + 1.8);
       }
+      graceTimer = COMBO_GRACE_S;
     }
 
-    // Vehicle roof grind follow & auto-release when vehicle passes
+    // Update vehicle roof grind lock
     if (grinding && grindKind === "vehicle") {
       vehicleLockTimer -= clampedDt;
       if (nearbyVehicle && vehicleLockTimer > 0) {
@@ -517,7 +625,6 @@ export function createComboEngine(): ComboEngine {
         targetZ = nearbyVehicle.z;
         y = nearbyVehicle.roofY;
       } else {
-        // Launch smoothly off the end of the truck/bus!
         grinding = false;
         grounded = false;
         lockedVehicle = null;
@@ -553,131 +660,145 @@ export function createComboEngine(): ComboEngine {
     // Smooth depth Z interpolation
     z += (targetZ - z) * Math.min(1, clampedDt * 11.5);
 
-    // Vertical physics & landing
+    // Track surface existence check (Single Source of Truth: routeZones.ts!)
+    const surfaceExists = lockedVehicle !== null || hasTrackSurfaceAt(worldX, track);
     const surfaceY = lockedVehicle ? lockedVehicle.roofY : getSurfaceY(track, worldX);
 
     if (grounded) {
-      y = surfaceY;
-      vy = 0;
+      if (surfaceExists) {
+        coyoteTimer = COYOTE_WINDOW_S;
+        y = surfaceY;
+        vy = 0;
+      } else {
+        // Player crossed off the end of an active wire or rooftop into an empty gap!
+        // Fair 280ms coyote window allows last-second jumps or track shifts.
+        coyoteTimer -= clampedDt;
+        y = surfaceY;
+        vy = 0;
+        if (coyoteTimer <= 0) {
+          triggerWipeout(track, carX);
+        }
+      }
     } else {
       vy += GRAVITY * dt;
-      // Soft upper-window ceiling so even chained double-vaults + Specials stay framed
       if (y > 6.8 && vy > 0) vy *= Math.max(0.25, 1 - (y - 6.8) * 0.45);
       y = Math.min(8.1, y + vy * dt);
 
       if (y <= surfaceY && vy <= 0) {
-        y = surfaceY;
-        const wasFastFlip =
-          trickAnim === "flip_back" ||
-          trickAnim === "flip_front" ||
-          trickAnim === "flip_corkscrew" ||
-          trickAnim === "superman";
-        const unfinished = wasFastFlip && trickTimer < trickDuration * 0.6;
-        vy = 0;
-        grounded = true;
-        airJumpUsed = false;
-        justLandedTimer = REVERT_WINDOW_S;
+        if (surfaceExists) {
+          y = surfaceY;
+          const wasFastFlip =
+            trickAnim === "flip_back" ||
+            trickAnim === "flip_front" ||
+            trickAnim === "flip_corkscrew" ||
+            trickAnim === "superman";
+          const unfinished = wasFastFlip && trickTimer < trickDuration * 0.6;
+          vy = 0;
+          grounded = true;
+          airJumpUsed = false;
+          coyoteTimer = COYOTE_WINDOW_S;
+          justLandedTimer = REVERT_WINDOW_S;
 
-        // Zero harsh game-over: awkward landing smoothly auto-tuck-rolls!
-        if (unfinished) {
-          tuckRollTimer = 0.28;
-          trickAnim = "tuck_roll";
-          trickTimer = 0;
-          trickDuration = 0.28;
-        } else if (manualTimer <= 0 && activeSpecialTimer <= 0) {
-          trickAnim = track === "guardrail" ? "skim" : "run";
+          if (unfinished) {
+            tuckRollTimer = 0.28;
+            trickAnim = "tuck_roll";
+            trickTimer = 0;
+            trickDuration = 0.28;
+          } else if (!grinding && manualTimer <= 0) {
+            trickAnim = "run";
+          }
+        } else if (y <= surfaceY - 1.15 || y <= 0.25) {
+          // Fell straight through an empty wire or roof gap without shifting to a valid surface!
+          triggerWipeout(track, carX);
         }
       }
     }
 
-    // Combo grace countdown when running on ground (not grinding, not in manual, not airborne)
-    if (grounded && !grinding && manualTimer <= 0 && multiplier > 0) {
-      graceTimer -= clampedDt;
-      if (graceTimer <= 0) {
-        bankCombo();
+    // Combo grace window: banks combo when running normally without bridging
+    if (!wipedOut && multiplier > 0) {
+      const activelyBridging = !grounded || grinding || manualTimer > 0 || justLandedTimer > 0;
+      if (activelyBridging) {
+        graceTimer = COMBO_GRACE_S;
+      } else {
+        graceTimer -= clampedDt;
+        if (graceTimer <= 0) {
+          bankCombo();
+        }
       }
     }
 
-    // Advance trick animation phase & procedural 3D spin angles
+    // Trick timer & 3D spin angles
     trickTimer += dt;
     const phase = Math.min(1, trickDuration > 0 ? trickTimer / trickDuration : 1);
+    spinPitch = 0;
+    spinRoll = 0;
+    spinYaw = 0;
 
     if (trickAnim === "flip_back") {
-      spinPitch = 0;
-      spinRoll = phase * Math.PI * 2;
-      spinYaw = 0;
-    } else if (trickAnim === "flip_front" || trickAnim === "tuck_roll") {
-      spinPitch = 0;
-      spinRoll = -phase * Math.PI * 2;
-      spinYaw = 0;
-    } else if (trickAnim === "flip_corkscrew") {
-      spinPitch = Math.sin(phase * Math.PI) * 0.45;
-      spinRoll = phase * Math.PI * 2;
-      spinYaw = phase * Math.PI * 2;
+      spinPitch = -phase * Math.PI * 2;
+    } else if (trickAnim === "flip_front") {
+      spinPitch = phase * Math.PI * 2;
     } else if (trickAnim === "flip_kick") {
-      spinPitch = 0;
+      spinYaw = phase * Math.PI * 2;
       spinRoll = Math.sin(phase * Math.PI) * 0.55;
+    } else if (trickAnim === "flip_corkscrew") {
+      spinPitch = -phase * Math.PI * 2;
       spinYaw = phase * Math.PI * 2;
     } else if (trickAnim === "special") {
-      spinPitch = Math.sin(phase * Math.PI * 2) * 0.35;
-      spinRoll = phase * Math.PI * 4;
+      spinPitch = -phase * Math.PI * 4;
       spinYaw = phase * Math.PI * 2;
-    } else if (trickAnim === "superman") {
-      spinPitch = 0;
-      spinRoll = -0.85 * Math.sin(phase * Math.PI);
-      spinYaw = 0;
-    } else {
-      spinPitch *= Math.max(0, 1 - clampedDt * 12);
-      spinRoll *= Math.max(0, 1 - clampedDt * 12);
-      spinYaw *= Math.max(0, 1 - clampedDt * 12);
+    } else if (trickAnim === "tuck_roll") {
+      spinPitch = phase * Math.PI * 2;
     }
 
     if (
       !grounded &&
-      phase >= 1 &&
+      trickTimer >= trickDuration &&
       trickAnim !== "grab" &&
-      trickAnim !== "vault" &&
-      trickAnim !== "launch" &&
-      activeSpecialTimer <= 0
+      trickAnim !== "special" &&
+      trickAnim !== "wipeout"
     ) {
-      trickAnim = "vault";
+      trickAnim = vy > 0 ? "vault" : "dive";
     }
-    if (grounded && tuckRollTimer <= 0 && !grinding && manualTimer <= 0 && activeSpecialTimer <= 0) {
-      trickAnim = track === "guardrail" ? "skim" : "run";
+    if (grounded && tuckRollTimer <= 0 && !grinding && manualTimer <= 0 && trickAnim === "tuck_roll") {
+      trickAnim = "run";
     }
 
-    // Determine spark kind & aura glow
     let sparkKind: SparkKind = "none";
-    if (activeSpecialTimer > 0) sparkKind = "gold";
-    else if (grinding && grindKind === "wire") sparkKind = "electric";
-    else if (grinding || (grounded && track === "guardrail")) sparkKind = "fire";
-    else if (manualTimer > 0) sparkKind = "fire";
+    if (activeSpecialTimer > 0) {
+      sparkKind = "gold";
+    } else if (grinding) {
+      sparkKind = grindKind === "wire" ? "electric" : "fire";
+    } else if (grounded && track === "powerline" && hasPowerlineAt(worldX)) {
+      sparkKind = "electric";
+    } else if (grounded && track === "guardrail" && manualTimer > 0) {
+      sparkKind = "fire";
+    }
 
     const auraIntensity =
       activeSpecialTimer > 0
         ? 1.0
         : trickAnim === "grab"
-          ? 0.7
-          : grinding
-            ? 0.45
-            : 0.0;
+          ? 0.65
+          : specialMeter >= 100
+            ? 0.55
+            : multiplier >= 3
+              ? 0.35
+              : 0.0;
     const auraColor =
-      activeSpecialTimer > 0
+      activeSpecialTimer > 0 || specialMeter >= 100
         ? 0xffe04a
-        : grindKind === "wire" && grinding
-          ? 0x62f4ff
-          : 0xffa73b;
+        : sparkKind === "electric"
+          ? 0x62ecff
+          : 0xff8b3d;
 
-    const mappedAction: AutopilotPose["action"] =
-      trickAnim === "skim" || grinding
+    const baseAction: AutopilotPose["action"] = grounded
+      ? grinding
         ? "skim"
-        : trickAnim === "dive" || trickAnim === "superman"
-          ? "dive"
-          : trickAnim === "launch" || trickAnim === "special"
-            ? "launch"
-            : !grounded
-              ? "vault"
-              : "run";
+        : "run"
+      : vy >= 0
+        ? "vault"
+        : "dive";
 
     return {
       worldX,
@@ -685,7 +806,7 @@ export function createComboEngine(): ComboEngine {
       y,
       z,
       track,
-      action: mappedAction,
+      action: baseAction,
       airborne: !grounded,
       phase,
       trickAnim,
@@ -698,36 +819,56 @@ export function createComboEngine(): ComboEngine {
       auraColor,
       burstCount,
       burstColor,
-      onVehicleRoof: grinding && grindKind === "vehicle"
+      onVehicleRoof: lockedVehicle !== null
     };
   };
 
+  /** Gap-aware autopilot adapter so ?autopilot=1 survives all 4 zones cleanly with 0 errors */
   const fromAutopilot = (
     pose: AutopilotPose,
     nearbyVehicle: TallVehicleHit | null
   ): StickmanPose => {
+    lastWorldX = pose.worldX;
     nearbyVehicleLabel = nearbyVehicle
       ? nearbyVehicle.kind === "coachBus"
         ? "BUS ROOF READY [J / SPACE]"
         : "TRUCK ROOF READY [J / SPACE]"
       : null;
 
+    let safeTrack = pose.track;
+    let safeY = pose.y;
+    let safeZ = pose.z;
+    let safeAction = pose.action;
+
+    if (!hasTrackSurfaceAt(pose.worldX, safeTrack)) {
+      // Shift cleanly to an active surface during wire/rooftop gaps
+      safeTrack = hasRooftopAt(pose.worldX) ? "rooftop" : "guardrail";
+      safeZ = TRACKS[safeTrack].z;
+      safeY = getSurfaceY(safeTrack, pose.worldX);
+      safeAction = safeTrack === "guardrail" ? "skim" : "run";
+    }
+
+    track = safeTrack;
     const sparkKind: SparkKind =
-      pose.action === "skim"
+      safeAction === "skim"
         ? "fire"
-        : pose.track === "powerline" && pose.action === "run"
+        : safeTrack === "powerline" && safeAction === "run"
           ? "electric"
           : "none";
 
     return {
       ...pose,
-      trickAnim: pose.action,
+      track: safeTrack,
+      y: safeY,
+      z: safeZ,
+      action: safeAction,
+      trickAnim: safeAction,
       trickPhase: 0,
       spinPitch: 0,
       spinRoll: 0,
       spinYaw: 0,
       sparkKind,
-      auraIntensity: pose.action === "launch" ? 0.45 : 0,
+      auraIntensity: safeAction === "launch" ? 0.45 : 0,
       auraColor: 0xffe04a,
       burstCount,
       burstColor,
@@ -735,29 +876,74 @@ export function createComboEngine(): ComboEngine {
     };
   };
 
-  const getHud = (): ComboHudSnapshot => ({
-    activeTricks: [...activeTricks],
-    basePoints,
-    multiplier,
-    currentTotal: Math.round(basePoints * Math.max(1, multiplier)),
-    score,
-    bestCombo,
-    specialMeter,
-    specialReady: specialMeter >= 100,
-    specialActive: activeSpecialTimer > 0,
-    graceRatio: multiplier > 0 ? Math.max(0, Math.min(1, graceTimer / COMBO_GRACE_S)) : 0,
-    manualActive: manualTimer > 0,
-    manualRatio: Math.max(0, Math.min(1, manualTimer / MANUAL_WINDOW_S)),
-    bankedBanner: bankedBanner
-      ? {
-          text: bankedBanner.text,
-          points: bankedBanner.points,
-          alpha: Math.min(1, bankedBanner.timer / 0.45)
-        }
-      : null,
-    nearbyVehicleLabel,
-    trackLabel: grinding && grindKind === "vehicle" ? "VEHICLE ROOF" : TRACKS[track].label
-  });
+  const getHud = (): ComboHudSnapshot => {
+    const zone = getZoneAt(lastWorldX);
+    const wireWarn = getTrackGapWarning(lastWorldX, "powerline");
+    const roofWarn = getTrackGapWarning(lastWorldX, "rooftop");
+
+    const toPill = (w: ReturnType<typeof getTrackGapWarning>): TrackPillState =>
+      w.gapActive ? "gap" : w.endingSoon ? "warning" : "active";
+
+    // High-contrast top hazard banner when player's CURRENT track is ending within 58m
+    let hazardBanner: ComboHudSnapshot["hazardBanner"] = null;
+    if (!wipedOut && !lockedVehicle && (track === "powerline" || track === "rooftop")) {
+      const curWarn = track === "powerline" ? wireWarn : roofWarn;
+      if (curWarn.endingSoon && curWarn.metersLeft <= HAZARD_BANNER_DIST_M) {
+        const m = Math.max(1, Math.ceil(curWarn.metersLeft));
+        const label = track === "powerline" ? "WIRE" : "ROOF";
+        hazardBanner = {
+          text: `⚠ ${label} ENDS IN ${m}m — SHIFT TRACK!`,
+          metersLeft: m,
+          urgent: m <= 25
+        };
+      } else if (curWarn.gapActive) {
+        const label = track === "powerline" ? "NO WIRE" : "NO ROOF";
+        hazardBanner = {
+          text: `⚠ ${label} — SHIFT NOW!`,
+          metersLeft: 0,
+          urgent: true
+        };
+      }
+    }
+
+    return {
+      activeTricks: [...activeTricks],
+      basePoints,
+      multiplier,
+      currentTotal: Math.round(basePoints * Math.max(1, multiplier)),
+      score,
+      bestCombo,
+      specialMeter,
+      specialReady: specialMeter >= 100,
+      specialActive: activeSpecialTimer > 0,
+      graceRatio: multiplier > 0 ? Math.max(0, Math.min(1, graceTimer / COMBO_GRACE_S)) : 0,
+      manualActive: manualTimer > 0,
+      manualRatio: Math.max(0, Math.min(1, manualTimer / MANUAL_WINDOW_S)),
+      bankedBanner: bankedBanner
+        ? {
+            text: bankedBanner.text,
+            points: bankedBanner.points,
+            alpha: Math.min(1, bankedBanner.timer / 0.45)
+          }
+        : null,
+      nearbyVehicleLabel,
+      trackLabel: grinding && grindKind === "vehicle" ? "VEHICLE ROOF" : TRACKS[track].label,
+      zoneId: zone.id,
+      zoneLabel: zone.label,
+      zoneColor: zone.accentColor,
+      distanceM: wipedOut ? frozenDistanceM : Math.max(0, Math.floor(lastWorldX)),
+      trackStatus: {
+        powerline: toPill(wireWarn),
+        rooftop: toPill(roofWarn),
+        guardrail: "active"
+      },
+      hazardBanner,
+      wipedOut,
+      wipeoutReason,
+      wipeoutFlashAlpha,
+      comboLostOnWipeout
+    };
+  };
 
   const reset = () => {
     track = "powerline";
@@ -768,10 +954,22 @@ export function createComboEngine(): ComboEngine {
     xOffset = -0.35;
     targetXOffset = -0.35;
     grounded = true;
+    airJumpUsed = false;
     grinding = false;
+    lockedVehicle = null;
+    vehicleLockTimer = 0;
     manualTimer = 0;
     justLandedTimer = 0;
     graceTimer = 0;
+    tuckRollTimer = 0;
+    coyoteTimer = COYOTE_WINDOW_S;
+    trickAnim = "run";
+    trickTimer = 0;
+    activeSpecialTimer = 0;
+    hitStopTimer = 0;
+    spinPitch = 0;
+    spinRoll = 0;
+    spinYaw = 0;
     activeTricks = [];
     basePoints = 0;
     multiplier = 0;
@@ -780,6 +978,14 @@ export function createComboEngine(): ComboEngine {
     specialMeter = 0;
     bankedBanner = null;
     fovKick = 0;
+    wipedOut = false;
+    wipeoutTimer = 0;
+    wipeoutReason = null;
+    wipeoutFlashAlpha = 0;
+    comboLostOnWipeout = false;
+    lastWorldX = 0;
+    frozenDistanceM = 0;
+    for (const k of ["jump", "grind", "flip", "style"] as const) buffers[k] = 0;
   };
 
   void CAR_SPEED_MPS;
@@ -793,6 +999,7 @@ export function createComboEngine(): ComboEngine {
     fromAutopilot,
     getHud,
     getFovKick: () => fovKick,
+    isWipedOut: () => wipedOut,
     reset
   };
 }

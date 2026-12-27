@@ -1,4 +1,10 @@
-import type { ActionButton, ComboEngine, ComboHudSnapshot, InputDir } from "../game/comboEngine";
+import type {
+  ActionButton,
+  ComboEngine,
+  ComboHudSnapshot,
+  InputDir,
+  TrackPillState
+} from "../game/comboEngine";
 
 export interface ControlDeckHandle {
   updateHud(hud: ComboHudSnapshot, autopilot: boolean): void;
@@ -9,14 +15,15 @@ export interface ControlDeckCallbacks {
   engine: ComboEngine;
   isAutopilot: () => boolean;
   setAutopilot: (enabled: boolean) => void;
+  onRetry: () => void;
 }
 
 /**
  * Tactile THPS-style 4-way Depth/Direction D-Pad + 4-Button Diamond (JUMP / GRIND / FLIP / STYLE)
- * with full Multi-Touch, Mouse, and Keyboard support, plus live Arcade Combo Ticker & Special Meter.
+ * with Multi-Touch, Mouse, and Keyboard support, Zone & Track-Gap Warning HUD, and Instant Wipeout Retry.
  */
 export function mountControlDeck(callbacks: ControlDeckCallbacks): ControlDeckHandle {
-  const { engine, isAutopilot, setAutopilot } = callbacks;
+  const { engine, isAutopilot, setAutopilot, onRetry } = callbacks;
 
   const modeBtn = document.getElementById("mode-toggle") as HTMLButtonElement | null;
   const scoreValEl = document.getElementById("hud-score-val");
@@ -30,6 +37,22 @@ export function mountControlDeck(callbacks: ControlDeckCallbacks): ControlDeckHa
   const specialFillEl = document.getElementById("special-fill");
   const specialLabelEl = document.getElementById("special-label");
   const styleBtnEl = document.querySelector<HTMLButtonElement>('[data-action="style"]');
+
+  // Stage 4: Zone, Track-Status Pills, Hazard Warning & Wipeout Overlay
+  const zoneBadgeEl = document.getElementById("zone-badge");
+  const distValEl = document.getElementById("hud-dist");
+  const pillWireEl = document.getElementById("pill-wire");
+  const pillRoofEl = document.getElementById("pill-roof");
+  const pillRailEl = document.getElementById("pill-rail");
+  const hazardBannerEl = document.getElementById("hazard-banner");
+  const wipeoutFlashEl = document.getElementById("wipeout-flash");
+  const wipeoutOverlayEl = document.getElementById("wipeout-overlay");
+  const wipeoutReasonEl = document.getElementById("wipeout-reason");
+  const wipeoutComboLostEl = document.getElementById("wipeout-combo-lost");
+  const wipeoutDistEl = document.getElementById("wipeout-dist");
+  const wipeoutScoreEl = document.getElementById("wipeout-score");
+  const wipeoutBestEl = document.getElementById("wipeout-best");
+  const wipeoutRetryBtn = document.getElementById("wipeout-retry-btn") as HTMLButtonElement | null;
 
   const activeDirs = new Set<Exclude<InputDir, "neutral">>();
   const ensurePlayMode = () => {
@@ -53,13 +76,21 @@ export function mountControlDeck(callbacks: ControlDeckCallbacks): ControlDeckHa
     el.classList.toggle("is-pressed", pressed);
   };
 
-  // Mode toggle button
   const onModeClick = () => {
     setAutopilot(!isAutopilot());
   };
   modeBtn?.addEventListener("click", onModeClick);
 
-  // Bind D-Pad buttons with multi-touch pointer events
+  const onRetryClick = (e: Event) => {
+    e.preventDefault();
+    if (engine.isWipedOut()) {
+      ensurePlayMode();
+      onRetry();
+    }
+  };
+  wipeoutRetryBtn?.addEventListener("click", onRetryClick);
+  wipeoutOverlayEl?.addEventListener("click", onRetryClick);
+
   const dirButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-dir]"));
   const cleanups: (() => void)[] = [];
 
@@ -91,13 +122,16 @@ export function mountControlDeck(callbacks: ControlDeckCallbacks): ControlDeckHa
     });
   }
 
-  // Bind THPS 4 Action Buttons with multi-touch pointer events
   const actionButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-action]"));
   for (const btn of actionButtons) {
     const action = btn.dataset.action as ActionButton;
     const onDown = (e: PointerEvent) => {
       e.preventDefault();
       ensurePlayMode();
+      if (engine.isWipedOut() && action === "jump") {
+        onRetry();
+        return;
+      }
       engine.pressButton(action);
       setBtnPressedVisual(btn, true);
     };
@@ -118,7 +152,6 @@ export function mountControlDeck(callbacks: ControlDeckCallbacks): ControlDeckHa
     });
   }
 
-  // Keyboard bindings (WASD / Arrows + Space, J, K, L)
   const keyToDir: Record<string, Exclude<InputDir, "neutral">> = {
     ArrowUp: "up",
     KeyW: "up",
@@ -139,6 +172,15 @@ export function mountControlDeck(callbacks: ControlDeckCallbacks): ControlDeckHa
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.repeat) return;
+
+    // Instant retry on Space or Enter when wiped out!
+    if (engine.isWipedOut() && (e.code === "Space" || e.code === "Enter")) {
+      e.preventDefault();
+      ensurePlayMode();
+      onRetry();
+      return;
+    }
+
     const dir = keyToDir[e.code];
     if (dir) {
       e.preventDefault();
@@ -176,6 +218,13 @@ export function mountControlDeck(callbacks: ControlDeckCallbacks): ControlDeckHa
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
 
+  const applyPillState = (el: HTMLElement | null, state: TrackPillState) => {
+    if (!el) return;
+    el.classList.toggle("is-active", state === "active");
+    el.classList.toggle("is-warning", state === "warning");
+    el.classList.toggle("is-gap", state === "gap");
+  };
+
   const updateHud = (hud: ComboHudSnapshot, autopilot: boolean) => {
     if (modeBtn) {
       modeBtn.textContent = autopilot ? "AUTO" : "PLAY";
@@ -184,8 +233,50 @@ export function mountControlDeck(callbacks: ControlDeckCallbacks): ControlDeckHa
     if (scoreValEl) scoreValEl.textContent = hud.score.toLocaleString();
     if (bestValEl) bestValEl.textContent = hud.bestCombo.toLocaleString();
 
+    // Zone badge, distance, and 3-track status pills
+    if (zoneBadgeEl) {
+      zoneBadgeEl.textContent = hud.zoneLabel;
+      zoneBadgeEl.style.borderColor = hud.zoneColor;
+      zoneBadgeEl.style.color = hud.zoneColor;
+    }
+    if (distValEl) {
+      distValEl.textContent = `${hud.distanceM}m`;
+    }
+    applyPillState(pillWireEl, hud.trackStatus.powerline);
+    applyPillState(pillRoofEl, hud.trackStatus.rooftop);
+    applyPillState(pillRailEl, hud.trackStatus.guardrail);
+
+    // High-contrast top hazard warning banner
+    if (hazardBannerEl) {
+      if (hud.hazardBanner && !autopilot && !hud.wipedOut) {
+        hazardBannerEl.textContent = hud.hazardBanner.text;
+        hazardBannerEl.classList.add("is-visible");
+        hazardBannerEl.classList.toggle("is-urgent", hud.hazardBanner.urgent);
+      } else {
+        hazardBannerEl.classList.remove("is-visible", "is-urgent");
+      }
+    }
+
+    // Wipeout red flash & overlay
+    if (wipeoutFlashEl) {
+      wipeoutFlashEl.style.opacity = String(hud.wipeoutFlashAlpha);
+    }
+    if (wipeoutOverlayEl) {
+      const showOverlay = hud.wipedOut && !autopilot;
+      wipeoutOverlayEl.classList.toggle("is-visible", showOverlay);
+      if (showOverlay) {
+        if (wipeoutReasonEl) wipeoutReasonEl.textContent = hud.wipeoutReason ?? "FELL OFF TRACK!";
+        if (wipeoutComboLostEl) {
+          wipeoutComboLostEl.classList.toggle("is-visible", hud.comboLostOnWipeout);
+        }
+        if (wipeoutDistEl) wipeoutDistEl.textContent = `${hud.distanceM}m`;
+        if (wipeoutScoreEl) wipeoutScoreEl.textContent = hud.score.toLocaleString();
+        if (wipeoutBestEl) wipeoutBestEl.textContent = hud.bestCombo.toLocaleString();
+      }
+    }
+
     // Live THPS Combo Ticker
-    const hasCombo = hud.multiplier > 0 && hud.basePoints > 0;
+    const hasCombo = hud.multiplier > 0 && hud.basePoints > 0 && !hud.wipedOut;
     if (comboTickerEl) {
       comboTickerEl.classList.toggle("is-active", hasCombo);
       comboTickerEl.classList.toggle("is-special", hud.specialActive);
@@ -204,7 +295,7 @@ export function mountControlDeck(callbacks: ControlDeckCallbacks): ControlDeckHa
 
     // Banked combo flash banner
     if (bankedEl) {
-      if (hud.bankedBanner) {
+      if (hud.bankedBanner && !hud.wipedOut) {
         bankedEl.textContent = `+${hud.bankedBanner.points.toLocaleString()} BANKED!`;
         bankedEl.style.opacity = String(hud.bankedBanner.alpha);
         bankedEl.classList.add("is-visible");
@@ -216,7 +307,7 @@ export function mountControlDeck(callbacks: ControlDeckCallbacks): ControlDeckHa
 
     // Interactive tall-vehicle proximity cue
     if (vehicleCueEl) {
-      if (hud.nearbyVehicleLabel && !autopilot) {
+      if (hud.nearbyVehicleLabel && !autopilot && !hud.wipedOut) {
         vehicleCueEl.textContent = hud.nearbyVehicleLabel;
         vehicleCueEl.classList.add("is-visible");
       } else {
@@ -242,6 +333,8 @@ export function mountControlDeck(callbacks: ControlDeckCallbacks): ControlDeckHa
 
   const destroy = () => {
     modeBtn?.removeEventListener("click", onModeClick);
+    wipeoutRetryBtn?.removeEventListener("click", onRetryClick);
+    wipeoutOverlayEl?.removeEventListener("click", onRetryClick);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("keyup", onKeyUp);
     for (const fn of cleanups) fn();

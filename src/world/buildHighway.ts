@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isRiverAt } from "../layout/routeZones";
 import {
   ROAD_DATUM_Y,
   SECTION_SEED,
@@ -331,9 +332,15 @@ export function buildHighway(scene: THREE.Scene): HighwaySystem {
     const startGantry =
       Math.floor((carX - WORLD_RHYTHM.visibleHalfSpanX) / gantrySpacing) * gantrySpacing + 24.0;
     for (let i = 0; i < gantryCount; i++) {
-      dummy.position.set(startGantry + i * gantrySpacing, ROAD_DATUM_Y, TRACKS.guardrail.z - 1.2);
+      const gx = startGantry + i * gantrySpacing;
+      if (isRiverAt(gx) || isRiverAt(gx - 8) || isRiverAt(gx + 8)) {
+        dummy.position.set(gx, -100, TRACKS.guardrail.z - 1.2);
+        dummy.scale.set(0, 0, 0);
+      } else {
+        dummy.position.set(gx, ROAD_DATUM_Y, TRACKS.guardrail.z - 1.2);
+        dummy.scale.set(1, 1, 1);
+      }
       dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       gantryMesh.setMatrixAt(i, dummy.matrix);
     }

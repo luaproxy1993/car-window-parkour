@@ -51,6 +51,7 @@ export interface GameHandle {
   step(n?: number, dt?: number): GameDebugState;
   getState(): GameDebugState;
   setAutopilot(enabled: boolean): void;
+  restartRun(): GameDebugState;
 }
 
 declare global {
@@ -126,12 +127,16 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
 
   // THPS Combo Engine + Tactile Control Deck
   const comboEngine = createComboEngine();
+  let restartFn: () => GameDebugState = () => updateAndRender(0, 1 / 60);
   const controlDeck = mountControlDeck({
     engine: comboEngine,
     isAutopilot: () => autopilot,
     setAutopilot: (enabled: boolean) => {
       autopilot = enabled;
       controlDeck.updateHud(comboEngine.getHud(), autopilot);
+    },
+    onRetry: () => {
+      restartFn();
     }
   });
 
@@ -175,9 +180,9 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
     // Update scrolling 3D micro-voxel world chunks & dense traffic
     sky.update(carX);
     highway.update(carX);
-    powerlines.update(carX);
-    suburbs.update(carX);
-    landmarks.update(carX);
+    powerlines.update(carX, simTime);
+    suburbs.update(carX, simTime);
+    landmarks.update(carX, simTime);
     foliage.update(carX);
     traffic.update(simTime, carX);
 
@@ -279,8 +284,14 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
     setAutopilot(enabled: boolean) {
       autopilot = enabled;
       controlDeck.updateHud(comboEngine.getHud(), autopilot);
+    },
+    restartRun() {
+      comboEngine.reset();
+      simTime = 0;
+      return updateAndRender(0, 1 / 60);
     }
   };
+  restartFn = () => handle.restartRun();
 
   window.__game = handle;
   window.G = {
