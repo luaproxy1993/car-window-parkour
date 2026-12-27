@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Car Window Parkour — THPS Combo Edition</title>
-    <script type="module" crossorigin src="./assets/index-NMIeanl7.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-Cx1AXaLC.css">
+    <script type="module" crossorigin src="./assets/index-D9-GyLLz.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Dsuum9B8.css">
   </head>
   <body>
     <div id="app">
@@ -32,6 +32,47 @@
             <div class="score-row best-row">
               <span class="score-k">BEST</span>
               <span id="hud-best-val" class="score-v">0</span>
+            </div>
+          </div>
+
+          <!-- Zone badge, distance, and 3-track status pills -->
+          <div id="route-strip" aria-live="polite">
+            <span id="zone-badge">SUBURBS</span>
+            <span id="hud-dist">0m</span>
+            <div class="track-pills">
+              <span id="pill-wire" class="track-pill is-active">WIRE</span>
+              <span id="pill-roof" class="track-pill is-active">ROOF</span>
+              <span id="pill-rail" class="track-pill is-active">RAIL</span>
+            </div>
+          </div>
+
+          <!-- High-contrast track-gap hazard warning banner -->
+          <div id="hazard-banner" role="alert">⚠ WIRE ENDS IN 40m — SHIFT TRACK!</div>
+
+          <!-- Subtle red edge flash on wipeout -->
+          <div id="wipeout-flash" aria-hidden="true"></div>
+
+          <!-- Wipeout fall summary & instant retry overlay -->
+          <div id="wipeout-overlay" role="dialog" aria-label="Wipeout Summary">
+            <div class="wipeout-card">
+              <div class="wipeout-title">WIPEOUT!</div>
+              <div id="wipeout-reason" class="wipeout-reason">WIRE ENDED — FELL OFF!</div>
+              <div id="wipeout-combo-lost" class="wipeout-combo-lost">COMBO LOST</div>
+              <div class="wipeout-stats">
+                <div class="w-stat">
+                  <span class="w-k">DISTANCE</span>
+                  <span id="wipeout-dist" class="w-v">0m</span>
+                </div>
+                <div class="w-stat">
+                  <span class="w-k">SCORE</span>
+                  <span id="wipeout-score" class="w-v">0</span>
+                </div>
+                <div class="w-stat">
+                  <span class="w-k">BEST COMBO</span>
+                  <span id="wipeout-best" class="w-v">0</span>
+                </div>
+              </div>
+              <button id="wipeout-retry-btn" type="button">RETRY [SPACE]</button>
             </div>
           </div>
 
