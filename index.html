@@ -2,153 +2,17 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>Car Window Parkour — THPS Combo Edition</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#07090d" />
+    <title>窗外跑酷 · 车窗氛围模拟</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <div id="app">
+      <!-- Fullscreen portrait car-window view: no controls, no HUD -->
       <div id="viewport-shell">
         <div id="window-stage">
           <canvas id="game-canvas"></canvas>
-
-          <!-- Top-left telemetry + PLAY / AUTO toggle -->
-          <div id="telemetry-pill">
-            <button id="mode-toggle" type="button" title="Toggle Playable / Autopilot">PLAY</button>
-            <span id="hud-speed">101 km/h</span>
-            <span class="dot">·</span>
-            <span id="hud-track">POWERLINE</span>
-            <span class="dot">·</span>
-            <span id="hud-time">0.00s</span>
-          </div>
-
-          <!-- Top-right arcade score & best combo -->
-          <div id="score-pill" aria-live="polite">
-            <div class="score-row">
-              <span class="score-k">SCORE</span>
-              <span id="hud-score-val" class="score-v">0</span>
-            </div>
-            <div class="score-row best-row">
-              <span class="score-k">BEST</span>
-              <span id="hud-best-val" class="score-v">0</span>
-            </div>
-          </div>
-
-          <!-- Zone badge, distance, and 3-track status pills -->
-          <div id="route-strip" aria-live="polite">
-            <span id="zone-badge">SUBURBS</span>
-            <span id="hud-dist">0m</span>
-            <div class="track-pills">
-              <span id="pill-wire" class="track-pill is-active">WIRE</span>
-              <span id="pill-roof" class="track-pill is-active">ROOF</span>
-              <span id="pill-rail" class="track-pill is-active">RAIL</span>
-              <span id="pill-car" class="track-pill is-car-none">CAR</span>
-            </div>
-          </div>
-
-          <!-- High-contrast track-gap hazard warning banner -->
-          <div id="hazard-banner" role="alert">⚠ WIRE ENDS IN 40m — SHIFT TRACK!</div>
-
-          <!-- Subtle red edge flash on wipeout -->
-          <div id="wipeout-flash" aria-hidden="true"></div>
-
-          <!-- Wipeout fall summary & instant retry overlay -->
-          <div id="wipeout-overlay" role="dialog" aria-label="Wipeout Summary">
-            <div class="wipeout-card">
-              <div class="wipeout-title">WIPEOUT!</div>
-              <div id="wipeout-reason" class="wipeout-reason">WIRE ENDED — FELL OFF!</div>
-              <div id="wipeout-combo-lost" class="wipeout-combo-lost">COMBO LOST</div>
-              <div class="wipeout-stats">
-                <div class="w-stat">
-                  <span class="w-k">DISTANCE</span>
-                  <span id="wipeout-dist" class="w-v">0m</span>
-                </div>
-                <div class="w-stat">
-                  <span class="w-k">SCORE</span>
-                  <span id="wipeout-score" class="w-v">0</span>
-                </div>
-                <div class="w-stat">
-                  <span class="w-k">BEST COMBO</span>
-                  <span id="wipeout-best" class="w-v">0</span>
-                </div>
-              </div>
-              <button id="wipeout-retry-btn" type="button">RETRY [SPACE]</button>
-            </div>
-          </div>
-
-          <!-- Interactive tall-vehicle proximity cue -->
-          <div id="vehicle-cue" aria-hidden="true">TRUCK ROOF READY [J / SPACE]</div>
-
-          <!-- Banked combo flash banner -->
-          <div id="banked-banner" aria-live="polite">+12,000 BANKED!</div>
-
-          <!-- Bottom edge of 66% window: live THPS Combo Ticker -->
-          <div id="combo-ticker" aria-live="polite">
-            <div id="combo-math">0 × 1</div>
-            <div id="combo-chain">WIRE SURF + SKY BACKFLIP</div>
-            <div class="combo-grace-track">
-              <div id="combo-grace-fill"></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Bottom 34% THPS Arcade Console Deck -->
-        <div id="console-deck" aria-label="THPS Combo Control Deck">
-          <div class="console-lip"></div>
-          <div class="console-header">
-            <div class="special-meter-wrap">
-              <span id="special-label" class="special-label">SPECIAL 0%</span>
-              <div class="special-bar">
-                <div id="special-fill" class="special-fill"></div>
-              </div>
-            </div>
-            <span class="console-hint">WASD/ARROWS · SPC/J/K/L</span>
-          </div>
-
-          <div class="console-grid">
-            <!-- Left Thumb Zone: 4-Way Depth Shift & Trick Modifier D-Pad -->
-            <div class="pad-zone dpad-zone">
-              <div class="dpad-cross">
-                <button class="dpad-btn dpad-up" type="button" data-dir="up" aria-label="Track Up / Up Modifier">
-                  <span class="d-arrow">▲</span>
-                  <span class="d-sub">TRACK+</span>
-                </button>
-                <button class="dpad-btn dpad-left" type="button" data-dir="left" aria-label="Spin Left / Grind Swap">
-                  <span class="d-arrow">◀</span>
-                </button>
-                <div class="dpad-center"><span>DEPTH</span></div>
-                <button class="dpad-btn dpad-right" type="button" data-dir="right" aria-label="Spin Right / Grind Swap">
-                  <span class="d-arrow">▶</span>
-                </button>
-                <button class="dpad-btn dpad-down" type="button" data-dir="down" aria-label="Track Down / Down Modifier">
-                  <span class="d-arrow">▼</span>
-                  <span class="d-sub">TRACK-</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- Right Thumb Zone: THPS 4-Button Diamond -->
-            <div class="pad-zone diamond-zone">
-              <div class="diamond-grid">
-                <button class="act-btn act-flip" type="button" data-action="flip" aria-label="Flip or Manual">
-                  <span class="act-name">FLIP</span>
-                  <span class="act-key">K · MANUAL</span>
-                </button>
-                <button class="act-btn act-grind" type="button" data-action="grind" aria-label="Magnetic Grind">
-                  <span class="act-name">GRIND</span>
-                  <span class="act-key">J · SNAP</span>
-                </button>
-                <button class="act-btn act-style" type="button" data-action="style" aria-label="Style Grab or Special">
-                  <span class="act-name">STYLE</span>
-                  <span class="act-key">L · SPECIAL</span>
-                </button>
-                <button class="act-btn act-jump" type="button" data-action="jump" aria-label="Jump or Vault">
-                  <span class="act-name">JUMP</span>
-                  <span class="act-key">SPC · REVERT</span>
-                </button>
-              </div>
-            </div>
-          </div>
         </div>
       </div>
     </div>

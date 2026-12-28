@@ -1,10 +1,5 @@
 import * as THREE from "three";
-import {
-  CAMERA,
-  CAR_SPEED_MPS,
-  SECTION_ID,
-  sampleAutopilotPose
-} from "../layout/suburbanLayout";
+import { CAMERA, CAR_SPEED_MPS, SECTION_ID } from "../layout/suburbanLayout";
 import { buildSky } from "../world/buildSky";
 import { buildHighway, type HighwayAssetSummary } from "../world/buildHighway";
 import { buildPowerlines, type PowerlineAssetSummary } from "../world/buildPowerlines";
@@ -21,12 +16,8 @@ import { buildCarInterior } from "../world/buildCarInterior";
 import { buildStickman } from "../world/buildStickman";
 import { buildTrickVfx } from "../world/buildTrickVfx";
 import { createDepthMotionBlurPass } from "../render/motionBlurPass";
-import {
-  createComboEngine,
-  type ComboHudSnapshot,
-  type StickmanPose
-} from "./comboEngine";
-import { mountControlDeck } from "../ui/ControlDeck";
+import type { ComboHudSnapshot, StickmanPose } from "./comboEngine";
+import { ambientHud, createAmbientDirector, type AmbientSurface } from "./ambientParkour";
 
 export interface VoxelSceneMetrics {
   readonly highway: HighwayAssetSummary;
@@ -45,11 +36,14 @@ export interface GameDebugState {
   carX: number;
   speedMps: number;
   autopilot: boolean;
+  ambient: boolean;
+  surface: AmbientSurface;
   backend: string;
   voxelMetrics: VoxelSceneMetrics;
   pose: StickmanPose;
   combo: ComboHudSnapshot;
   roofs: VehicleRoofBounds[];
+  events: readonly string[];
 }
 
 export interface GameHandle {
@@ -74,12 +68,11 @@ declare global {
 export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<GameHandle> {
   const params = new URLSearchParams(window.location.search);
   const captureMode = params.get("capture") === "1";
-  // Playable by default when opened normally; ?autopilot=1 stays 100% deterministic for ./dev gate & capture
-  let autopilot = params.get("autopilot") === "1";
+  const startT = Math.max(0, Number(params.get("t") ?? "0") || 0);
 
   const stageEl = canvas.parentElement!;
   const initialW = Math.max(1, stageEl.clientWidth || 540);
-  const initialH = Math.max(1, stageEl.clientHeight || 634);
+  const initialH = Math.max(1, stageEl.clientHeight || 960);
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -101,10 +94,8 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
   const backend = isWebGL2 ? "webgl2" : "webgl1";
   console.log(`[render] backend=${backend}`);
 
-  // World scene (pure-code micro-voxel geometry + Teardown sunlight + depth-aware motion blur)
   const worldScene = new THREE.Scene();
 
-  // Crisp overlay scene (stickman + 3D trick VFX + car interior window frame, rendered sharp on top)
   const overlayScene = new THREE.Scene();
   const overlayHemi = new THREE.HemisphereLight(0x8ec5ff, 0x7c7a70, 1.15);
   overlayScene.add(overlayHemi);
@@ -112,14 +103,8 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
   overlaySun.position.set(18, 22, 16);
   overlayScene.add(overlaySun);
 
-  const camera = new THREE.PerspectiveCamera(
-    CAMERA.fov,
-    initialW / initialH,
-    CAMERA.near,
-    CAMERA.far
-  );
+  const camera = new THREE.PerspectiveCamera(CAMERA.fov, initialW / initialH, CAMERA.near, CAMERA.far);
 
-  // Build pure-code micro-voxel world modules synchronously
   const sky = buildSky(worldScene);
   const highway = buildHighway(worldScene);
   const powerlines = buildPowerlines(worldScene);
@@ -131,35 +116,15 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
   const trickVfx = buildTrickVfx(overlayScene);
   const carInterior = buildCarInterior(overlayScene, camera);
 
-  // THPS Combo Engine + Tactile Control Deck
-  const comboEngine = createComboEngine();
-  let restartFn: () => GameDebugState = () => updateAndRender(0, 1 / 60);
-  const controlDeck = mountControlDeck({
-    engine: comboEngine,
-    isAutopilot: () => autopilot,
-    setAutopilot: (enabled: boolean) => {
-      autopilot = enabled;
-      controlDeck.updateHud(comboEngine.getHud(), autopilot);
-    },
-    onRetry: () => {
-      restartFn();
-    }
-  });
+  const director = createAmbientDirector();
 
-  // Depth-aware horizontal motion blur + depth-occluded crisp traffic composite
   const motionBlur = createDepthMotionBlurPass(
     Math.floor(initialW * renderer.getPixelRatio()),
     Math.floor(initialH * renderer.getPixelRatio())
   );
 
-  // HUD refs
-  const hudTrack = document.getElementById("hud-track");
-  const hudTime = document.getElementById("hud-time");
-  const hudSpeed = document.getElementById("hud-speed");
-  if (hudSpeed) hudSpeed.textContent = `${Math.round(CAR_SPEED_MPS * 3.6)} km/h`;
-
   let simTime = 0;
-  let currentPose: StickmanPose = comboEngine.fromAutopilot(sampleAutopilotPose(0), null);
+  let currentPose: StickmanPose = director.getPose();
   let lastDrawCalls = 0;
   let lastTriangles = 0;
 
@@ -174,137 +139,122 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
     trianglesRendered: lastTriangles
   });
 
-  const updateAndRender = (t: number, dt = 1 / 60, doRender = true): GameDebugState => {
+  const roofsAt = (t: number): readonly VehicleRoofBounds[] => {
+    traffic.update(t, t * CAR_SPEED_MPS);
+    return traffic.getVehicleRoofs();
+  };
+
+  /** Simulate world + autonomous stickman at time t, then render. */
+  const simulate = (t: number) => {
     simTime = Math.max(0, t);
     const carX = simTime * CAR_SPEED_MPS;
 
-    // Subtle car suspension vertical micro-bob driven by simulation clock
-    const bobY =
-      Math.sin(simTime * Math.PI * 2 * CAMERA.suspensionFreqHz) * CAMERA.suspensionAmpY +
-      Math.sin(simTime * Math.PI * 2 * 6.3) * (CAMERA.suspensionAmpY * 0.35);
-
-    // Update scrolling 3D micro-voxel world chunks & dense traffic
     sky.update(carX);
     highway.update(carX);
     powerlines.update(carX, simTime);
     suburbs.update(carX, simTime);
     landmarks.update(carX, simTime);
     foliage.update(carX);
+
+    currentPose = director.advanceTo(simTime, roofsAt, (id, strength) => traffic.triggerVehicleBounce(id, strength));
+    // Make sure traffic (and suspension dips) reflect exactly simTime
     traffic.update(simTime, carX);
+    return carX;
+  };
 
-    const nearbyVehicle = traffic.getNearbyTallVehicle(carX);
-    const roofs = traffic.getVehicleRoofs();
+  const renderFrame = (carX: number) => {
+    // Gentle cabin life: slow suspension bob + faint lateral sway, never dizzying
+    const bobY =
+      Math.sin(simTime * Math.PI * 2 * CAMERA.suspensionFreqHz) * CAMERA.suspensionAmpY +
+      Math.sin(simTime * Math.PI * 2 * 6.3) * (CAMERA.suspensionAmpY * 0.35);
+    const swayX = Math.sin(simTime * Math.PI * 2 * 0.23) * 0.05 + Math.sin(simTime * Math.PI * 2 * 0.61) * 0.02;
+    const swayY = Math.sin(simTime * Math.PI * 2 * 0.17 + 1.3) * 0.025;
 
-    // Update stickman pose (PLAY combo engine or deterministic autopilot)
-    currentPose = autopilot
-      ? comboEngine.fromAutopilot(sampleAutopilotPose(simTime), nearbyVehicle, roofs)
-      : comboEngine.step(dt, simTime, carX, nearbyVehicle, roofs);
-
-    for (const b of comboEngine.consumeVehicleBounces()) {
-      traffic.triggerVehicleBounce(b.id, b.strength);
-    }
-
-    // Apply subtle FOV kick on Special trigger
-    const targetFov = CAMERA.fov + comboEngine.getFovKick();
-    if (Math.abs(camera.fov - targetFov) > 0.01) {
-      camera.fov = targetFov;
-      camera.updateProjectionMatrix();
-    }
-
-    camera.position.set(carX + CAMERA.pos[0], CAMERA.pos[1] + bobY, CAMERA.pos[2]);
-    camera.lookAt(carX + CAMERA.lookAt[0], CAMERA.lookAt[1] + bobY * 0.5, CAMERA.lookAt[2]);
+    camera.position.set(carX + CAMERA.pos[0] + swayX, CAMERA.pos[1] + bobY + swayY, CAMERA.pos[2]);
+    camera.lookAt(carX + CAMERA.lookAt[0] + swayX * 0.4, CAMERA.lookAt[1] + bobY * 0.5, CAMERA.lookAt[2]);
+    camera.rotateZ(Math.sin(simTime * Math.PI * 2 * 0.19) * 0.0025);
     camera.updateMatrixWorld();
 
-    // Keep car interior locked to camera pose
     carInterior.position.copy(camera.position);
     carInterior.quaternion.copy(camera.quaternion);
 
     stickman.update(simTime, currentPose);
-    trickVfx.update(dt, simTime, currentPose);
+    trickVfx.update(1 / 60, simTime, currentPose);
 
-    // Keep overlay sun tracking carX
     overlaySun.position.set(carX + 20, 24, 18);
     overlaySun.target.position.set(carX, 2, -12);
     overlaySun.target.updateMatrixWorld();
 
-    // Update HUD & THPS Arcade Console Deck
-    const hud = comboEngine.getHud();
-    if (hudTrack) hudTrack.textContent = autopilot ? currentPose.track.toUpperCase() : hud.trackLabel;
-    if (hudTime) hudTime.textContent = `${simTime.toFixed(2)}s`;
-    controlDeck.updateHud(hud, autopilot);
-
-    if (doRender) {
-      // Render with depth-aware horizontal motion blur + depth-occluded crisp traffic
-      renderer.info.reset();
-      motionBlur.render(renderer, worldScene, overlayScene, camera, 0.115, traffic.scene);
-      lastDrawCalls = renderer.info.render.calls;
-      lastTriangles = renderer.info.render.triangles;
-    }
-
-    return {
-      section: SECTION_ID,
-      t: simTime,
-      carX,
-      speedMps: CAR_SPEED_MPS,
-      autopilot,
-      backend,
-      voxelMetrics: getMetrics(),
-      pose: currentPose,
-      combo: hud,
-      roofs: traffic.getVehicleRoofs()
-    };
+    renderer.info.reset();
+    motionBlur.render(renderer, worldScene, overlayScene, camera, 0.115, traffic.scene);
+    lastDrawCalls = renderer.info.render.calls;
+    lastTriangles = renderer.info.render.triangles;
   };
 
-  // Resize handler
-  const onResize = () => {
+  const snapshot = (): GameDebugState => ({
+    section: SECTION_ID,
+    t: simTime,
+    carX: simTime * CAR_SPEED_MPS,
+    speedMps: CAR_SPEED_MPS,
+    autopilot: true,
+    ambient: true,
+    surface: director.getSurface(),
+    backend,
+    voxelMetrics: getMetrics(),
+    pose: currentPose,
+    combo: ambientHud(currentPose, director.getSurface()),
+    roofs: traffic.getVehicleRoofs(),
+    events: director.getEvents()
+  });
+
+  const updateAndRender = (t: number, doRender = true): GameDebugState => {
+    const carX = simulate(t);
+    if (doRender) renderFrame(carX);
+    return snapshot();
+  };
+
+  const applySize = () => {
     const w = Math.max(1, stageEl.clientWidth || 540);
-    const h = Math.max(1, stageEl.clientHeight || 634);
+    const h = Math.max(1, stageEl.clientHeight || 960);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
     const pr = renderer.getPixelRatio();
     motionBlur.resize(Math.floor(w * pr), Math.floor(h * pr));
-    updateAndRender(simTime, 1 / 60);
+    carInterior.setAspect(camera.aspect, camera.fov);
+  };
+
+  const onResize = () => {
+    applySize();
+    updateAndRender(simTime);
   };
   window.addEventListener("resize", onResize);
+  applySize();
 
   const handle: GameHandle = {
     advanceTo(t: number) {
-      return updateAndRender(t, 1 / 60);
+      return updateAndRender(t);
     },
     step(n = 1, dt = 1 / 60) {
       const steps = Math.max(1, Math.floor(n));
-      let state = updateAndRender(simTime + dt, dt, steps === 1);
+      let state = updateAndRender(simTime + dt, steps === 1);
       for (let i = 1; i < steps; i++) {
-        state = updateAndRender(simTime + dt, dt, i === steps - 1);
+        state = updateAndRender(simTime + dt, i === steps - 1);
       }
       return state;
     },
     getState() {
-      return {
-        section: SECTION_ID,
-        t: simTime,
-        carX: simTime * CAR_SPEED_MPS,
-        speedMps: CAR_SPEED_MPS,
-        autopilot,
-        backend,
-        voxelMetrics: getMetrics(),
-        pose: currentPose,
-        combo: comboEngine.getHud(),
-        roofs: traffic.getVehicleRoofs()
-      };
+      return snapshot();
     },
-    setAutopilot(enabled: boolean) {
-      autopilot = enabled;
-      controlDeck.updateHud(comboEngine.getHud(), autopilot);
+    setAutopilot() {
+      /* Ambient simulator is always autonomous. */
     },
     restartRun() {
-      comboEngine.reset();
+      director.reset();
       simTime = 0;
-      return updateAndRender(0, 1 / 60);
+      return updateAndRender(0);
     }
   };
-  restartFn = () => handle.restartRun();
 
   window.__game = handle;
   window.G = {
@@ -313,16 +263,14 @@ export async function startSuburbanDrive(canvas: HTMLCanvasElement): Promise<Gam
     state: () => handle.getState()
   };
 
-  // Initial render at t = 0
-  updateAndRender(0, 1 / 60);
+  updateAndRender(startT);
 
-  // Live animation loop when not in deterministic capture mode
   if (!captureMode) {
     let lastPerf = performance.now();
     const tick = (now: number) => {
       const dt = Math.min((now - lastPerf) / 1000, 0.05);
       lastPerf = now;
-      updateAndRender(simTime + dt, dt);
+      updateAndRender(simTime + dt);
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);

@@ -5,25 +5,26 @@ import * as THREE from "three";
  * realistic matte door sill at the bottom edge, thin curved A/B-pillar framing on edges,
  * slim top headliner trim, and an ultra-faint glass sheen.
  */
-export function buildCarInterior(overlayScene: THREE.Scene, camera: THREE.PerspectiveCamera): THREE.Group {
-  const frame = new THREE.Group();
+export interface CarInteriorFrame extends THREE.Group {
+  /** Rebuild the bezel for a new viewport aspect / FOV so it hugs the frame edges. */
+  setAspect(aspect: number, fovDeg: number): void;
+}
+
+export function buildCarInterior(overlayScene: THREE.Scene, camera: THREE.PerspectiveCamera): CarInteriorFrame {
+  const frame = new THREE.Group() as unknown as CarInteriorFrame;
   frame.name = "CarWindowFrame";
 
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: 0x15171c,
-    roughness: 0.86,
-    metalness: 0.1
-  });
+  // Unlit charcoal trim: stays a soft dark grey from every angle (lit boxes turned
+  // pure black on their side faces and read as broken letterbox bars in portrait).
+  const trimMat = new THREE.MeshBasicMaterial({ color: 0x1b1e25 });
+  const rubberSealMat = new THREE.MeshBasicMaterial({ color: 0x0e1014 });
+  const panelMat = new THREE.MeshBasicMaterial({ color: 0x23262e });
 
-  const rubberSealMat = new THREE.MeshStandardMaterial({
-    color: 0x0b0d10,
-    roughness: 0.96
-  });
-
+  const build = (aspect: number, fovDeg: number) => {
   const d = 0.65;
-  const vFovRad = THREE.MathUtils.degToRad(camera.fov);
+  const vFovRad = THREE.MathUtils.degToRad(fovDeg);
   const halfH = Math.tan(vFovRad * 0.5) * d;
-  const halfW = halfH * camera.aspect;
+  const halfW = halfH * aspect;
 
   // Slim matte door sill at bottom edge of 3D window
   const sillH = halfH * 0.085;
@@ -36,7 +37,7 @@ export function buildCarInterior(overlayScene: THREE.Scene, camera: THREE.Perspe
   frame.add(sillRubber);
 
   // Subtle side pillar edges (~4.5% width) so the outdoor vista breathes freely
-  const pillarW = halfW * 0.048;
+  const pillarW = halfW * 0.03;
   const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(pillarW, halfH * 2.2, 0.1), trimMat);
   leftPillar.position.set(-halfW + pillarW * 0.28, 0, -d);
   leftPillar.rotation.z = -0.02;
@@ -53,6 +54,13 @@ export function buildCarInterior(overlayScene: THREE.Scene, camera: THREE.Perspe
   topTrim.position.set(0, halfH - topTrimH * 0.36, -d);
   frame.add(topTrim);
 
+  // Lower door-panel edge: a slightly lighter band under the sill so the bottom
+  // of the frame reads as the inside of a car door.
+  const panelH = halfH * 0.05;
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.4, panelH, 0.1), panelMat);
+  panel.position.set(0, -halfH + panelH * 0.5, -d + 0.005);
+  frame.add(panel);
+
   // Very subtle glass reflection streak
   const sheenGeo = new THREE.PlaneGeometry(halfW * 0.38, halfH * 2.3);
   const sheenMat = new THREE.MeshBasicMaterial({
@@ -66,6 +74,17 @@ export function buildCarInterior(overlayScene: THREE.Scene, camera: THREE.Perspe
   sheen.position.set(-halfW * 0.45, 0.04, -d - 0.02);
   sheen.rotation.z = -0.3;
   frame.add(sheen);
+  };
+  build(camera.aspect, camera.fov);
+
+  frame.setAspect = (aspect: number, fovDeg: number) => {
+    for (const child of [...frame.children]) {
+      frame.remove(child);
+      const mesh = child as THREE.Mesh;
+      mesh.geometry?.dispose();
+    }
+    build(aspect, fovDeg);
+  };
 
   overlayScene.add(frame);
   return frame;

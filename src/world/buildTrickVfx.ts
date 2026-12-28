@@ -30,7 +30,7 @@ export function buildTrickVfx(scene: THREE.Scene): TrickVfxSystem {
   const sparkMat = new THREE.MeshBasicMaterial({
     color: 0xffe484,
     transparent: true,
-    opacity: 0.95
+    opacity: 0.7
   });
   const sparks: THREE.Mesh[] = [];
   for (let i = 0; i < sparkCount; i++) {
@@ -80,8 +80,8 @@ export function buildTrickVfx(scene: THREE.Scene): TrickVfxSystem {
   }
 
   const update = (dt: number, t: number, pose: StickmanPose) => {
-    // Spawn a new expanding 3D burst ring whenever a trick triggers
-    if (pose.burstCount !== lastBurstCount) {
+    // Ambient mode: arcade burst rings are retired in favour of quiet wind streaks
+    if (false && pose.burstCount !== lastBurstCount) {
       lastBurstCount = pose.burstCount;
       const slot = bursts[nextBurstSlot];
       nextBurstSlot = (nextBurstSlot + 1) % bursts.length;
@@ -117,7 +117,7 @@ export function buildTrickVfx(scene: THREE.Scene): TrickVfxSystem {
 
     for (let i = 0; i < sparkCount; i++) {
       const s = sparks[i];
-      s.visible = hasSparks;
+      s.visible = hasSparks && i % 2 === 0;
       if (!hasSparks) continue;
       const phase = ((t * (pose.sparkKind === "electric" ? 13 : 9) + i * 0.19) % 1);
       const spreadY =
@@ -130,22 +130,16 @@ export function buildTrickVfx(scene: THREE.Scene): TrickVfxSystem {
         pose.z + Math.cos(i * 2.3 + t * 14) * 0.22
       );
       s.rotation.z = pose.sparkKind === "electric" ? Math.sin(t * 30 + i) * 0.8 : -0.35 + phase * 0.6;
-      const sc = 1.15 - phase * 0.8;
+      const sc = (1.15 - phase * 0.8) * 0.7;
       s.scale.set(sc * 1.3, sc, sc);
     }
 
     // Update glowing scarf energy trail during flips, grabs & Specials
-    const showTrail =
-      pose.auraIntensity > 0.25 ||
-      pose.trickAnim === "flip_back" ||
-      pose.trickAnim === "flip_front" ||
-      pose.trickAnim === "flip_corkscrew" ||
-      pose.trickAnim === "flip_kick" ||
-      pose.trickAnim === "superman" ||
-      pose.trickAnim === "special";
+    // Soft cinematic wind streaks trail the runner only while airborne
+    const showTrail = pose.airborne;
 
-    trailMat.color.setHex(pose.auraColor);
-    trailMat.opacity = showTrail ? Math.max(0.55, pose.auraIntensity * 0.88) : 0;
+    trailMat.color.setHex(0xeaf4ff);
+    trailMat.opacity = showTrail ? 0.22 : 0;
 
     for (let i = 0; i < trailCount; i++) {
       const tm = trailMeshes[i];
@@ -158,7 +152,7 @@ export function buildTrickVfx(scene: THREE.Scene): TrickVfxSystem {
         pose.z - 0.06
       );
       const sc = 1.1 - u * 0.78;
-      tm.scale.set(sc, sc, 1);
+      tm.scale.set(sc * 1.6, sc * 0.35, 1);
     }
   };
 
